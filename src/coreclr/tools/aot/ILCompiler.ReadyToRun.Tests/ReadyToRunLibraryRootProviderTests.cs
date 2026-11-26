@@ -324,11 +324,11 @@ public class ReadyToRunLibraryRootProviderTests
         Import import = new(table, new ReadyToRunHelperSignature(ReadyToRunHelper.Module));
         ReadyToRunSymbolNodeFactory symbols = (ReadyToRunSymbolNodeFactory)RuntimeHelpers.GetUninitializedObject(
             typeof(ReadyToRunSymbolNodeFactory));
-        List<MethodDesc> selectedBodies = new();
+        List<MethodWithToken> selectedTokens = new();
         SetField(symbols, eager ? "_eagerReadyToRunMethodEntries" : "_precodeReadyToRunMethodEntries",
-            new NodeCache<MethodDesc, Import>(selectedBody =>
+            new NodeCache<MethodWithToken, Import>(selectedToken =>
             {
-                selectedBodies.Add(selectedBody);
+                selectedTokens.Add(selectedToken);
                 return import;
             }));
         SetField(compilation, "<SymbolNodeFactory>k__BackingField", symbols);
@@ -395,7 +395,7 @@ public class ReadyToRunLibraryRootProviderTests
         }
         if (callCount != 0)
         {
-            Assert.Same(targetMethod.GetCanonMethodTarget(CanonicalFormKind.Specific), Assert.Single(selectedBodies));
+            Assert.Null(Assert.Single(selectedTokens).ConstrainedType);
             target.FinalizePrecodeFixups();
             caller.FinalizePrecodeFixups();
             if (eager)

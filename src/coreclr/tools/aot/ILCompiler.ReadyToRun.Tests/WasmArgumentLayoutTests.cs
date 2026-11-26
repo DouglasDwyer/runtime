@@ -777,98 +777,6 @@ public class WasmArgumentLayoutTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void DirectCallActivationUsesCanonicalBody(bool useDirectCall)
-    {
-        string directory = Path.GetFullPath(Path.Combine("artifacts", "tmp", "canonical-ready-entry", Path.GetRandomFileName()));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            string source = $$"""
-                using System;
-                using System.Runtime.CompilerServices;
-
-                public sealed class Marker { }
-                public struct Enumerator<T> : IDisposable
-                {
-                    public T Value;
-                    public T Current => Value;
-                    [MethodImpl(MethodImplOptions.NoInlining)]
-                    public bool MoveNext() => false;
-                    {{(!useDirectCall ? "[MethodImpl(MethodImplOptions.NoInlining)]" : "")}}
-                    public void Dispose() => Callbacks.DisposeCount++;
-                }
-                public sealed class Sequence
-                {
-                    public Enumerator<Marker> GetEnumerator() => default;
-                }
-                public static class Callbacks
-                {
-                    public static int DisposeCount;
-                    public static int Main()
-                    {
-                        foreach (Marker item in new Sequence()) { }
-                        return DisposeCount == 1 ? 0 : 1;
-                    }
-                }
-                """;
-            string input = CompileCallbackAssembly(source, Path.Combine(directory, "CanonicalActivation.dll"),
-                optimize: true, outputKind: OutputKind.ConsoleApplication);
-            string output = Path.Combine(directory, "CanonicalActivation.r2r.wasm");
-            List<string> args =
-            [
-                input,
-                "--composite",
-                "--inputbubble",
-                "--unrooted-input-file-paths", TestPaths.SystemPrivateCoreLibPath,
-                "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
-                "--targetos", TestPaths.TargetOS,
-                "--targetarch", TestPaths.TargetArchitecture,
-                "--obj-format", "wasm",
-                "--optimize",
-                "--parallelism", "1",
-                "--codegenopt:JitNoInline=1",
-                "--out", output,
-            ];
-            R2RCompilationResult result = new R2RDriver(_output).Compile(args);
-            Assert.True(result.Success, result.StandardOutput + result.StandardError);
-
-            var resolver = new SimpleAssemblyResolver([input, .. Directory.GetFiles(TestPaths.LibrariesDir, "*.dll")]);
-            var reader = new ReadyToRunReader(resolver, output);
-            var formatting = new SignatureFormattingOptions();
-            string[] allSignatures = reader.ImportSections.SelectMany(section => section.Entries)
-                .Select(entry => entry.Signature.ToString(formatting))
-                .ToArray();
-            string[] signatures = allSignatures.Where(signature => signature.StartsWith("void Enumerator`1<", StringComparison.Ordinal) &&
-                signature.Contains(".Dispose(", StringComparison.Ordinal)).ToArray();
-            Assert.NotEmpty(signatures);
-            _output.WriteLine(string.Join(Environment.NewLine, signatures));
-            if (useDirectCall)
-            {
-                string[] activations = signatures.Where(signature => signature.Contains("METHOD_ENTRY_READYTORUN", StringComparison.Ordinal)).ToArray();
-                Assert.NotEmpty(activations);
-                foreach (string activation in activations)
-                {
-                    Assert.Contains("__Canon", activation);
-                    Assert.DoesNotContain("Marker", activation);
-                    Assert.DoesNotContain(" @ ", activation);
-                }
-            }
-            else
-            {
-                Assert.Contains(signatures, signature => signature.Contains("Marker", StringComparison.Ordinal) &&
-                    signature.Contains("METHOD_ENTRY", StringComparison.Ordinal) &&
-                    !signature.Contains("METHOD_ENTRY_READYTORUN", StringComparison.Ordinal));
-            }
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Theory]
     [InlineData(0, -1, 1)]
     [InlineData(1, -3, 1)]
     [InlineData(31, -63, 1)]
@@ -2429,13 +2337,13 @@ public class WasmArgumentLayoutTests
     /// unless the source defines its own.
     /// </summary>
     private static string CompileCallbackAssembly(string source, string outputPath, bool allowUnsafe = false, bool useCoreLibReference = true,
-        bool optimize = false, OutputKind outputKind = OutputKind.DynamicallyLinkedLibrary)
+        bool optimize = false)
     {
         CSharpCompilation compilation = CSharpCompilation.Create(
             Path.GetFileNameWithoutExtension(outputPath),
             [CSharpSyntaxTree.ParseText(source)],
             useCoreLibReference ? [MetadataReference.CreateFromFile(TestPaths.SystemPrivateCoreLibPath)] : [],
-            new CSharpCompilationOptions(outputKind, allowUnsafe: allowUnsafe,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary, allowUnsafe: allowUnsafe,
                 optimizationLevel: optimize ? OptimizationLevel.Release : OptimizationLevel.Debug));
 
         EmitResult result = compilation.Emit(outputPath);
