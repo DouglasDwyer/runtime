@@ -47,6 +47,12 @@ Pass the original `.nettrace` when enabling the option; previously converted
 dotnet-pgo create-mibc --include-interpreted-rundown --trace app.nettrace --reference "<matching-IL-directory>/*.dll" --output app.mibc
 ```
 
+A Browser/Wasm trace can carry several instrumentation allocations for one method,
+for example one per ReadyToRun body that inlined it. `create-mibc` sums the counters
+of allocations that recorded execution and ignores unexecuted ones. If both
+interpreter block counts and ReadyToRun edge counts were recorded for a method,
+it warns and omits that method's counts.
+
 ## Creating a .mibc file from a method list
 
 The `create-mibc-from-method-list` command creates a deterministic profile root set without collecting

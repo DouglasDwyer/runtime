@@ -9,6 +9,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text.Json;
 
+using Internal.Pgo;
 using Microsoft.Diagnostics.Tools.Pgo;
 using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 
@@ -46,6 +47,35 @@ namespace DotNetPgo.Tests
             MethodInfo classify = program.GetMethod("IsWasmInterpretedMethodRange", BindingFlags.Static | BindingFlags.NonPublic);
             Assert.Equal(expected, (bool)classify.Invoke(null,
                 [architecture, pointerSize, startAddress, methodSize, flags, methodToken]));
+        }
+
+        [Fact]
+        public void MergesObservedInstrumentationAllocationsForOneMethod()
+        {
+            static PgoSchemaElem Counter(PgoInstrumentationKind kind, int ilOffset, long value, int other = 0)
+                => new PgoSchemaElem { InstrumentationKind = kind, ILOffset = ilOffset, Other = other, Count = 1, DataLong = value };
+            PgoSchemaElem[] unusedInlinee = [Counter(PgoInstrumentationKind.EdgeLongCount, 0, 0, 4)];
+            PgoSchemaElem[] firstEdges = [Counter(PgoInstrumentationKind.EdgeLongCount, 0, 3, 4)];
+            PgoSchemaElem[] secondEdges = [Counter(PgoInstrumentationKind.EdgeLongCount, 0, 5, 4), Counter(PgoInstrumentationKind.EdgeLongCount, 4, 2, 9)];
+            PgoSchemaElem[] interpreterBlocks = [Counter(PgoInstrumentationKind.BasicBlockIntCount, 0, 7)];
+
+            Assert.Same(unusedInlinee, Merge(unusedInlinee));
+            Assert.Null(Merge(unusedInlinee, [Counter(PgoInstrumentationKind.BasicBlockIntCount, 0, 0)]));
+            Assert.Same(interpreterBlocks, Merge(unusedInlinee, interpreterBlocks));
+            PgoSchemaElem[] merged = Merge(firstEdges, unusedInlinee, secondEdges);
+            Assert.Equal(new[] { (0, 4, 8L), (4, 9, 2L) }, merged.Select(element => (element.ILOffset, element.Other, element.DataLong)));
+            Assert.All(merged, element => Assert.Equal(PgoInstrumentationKind.EdgeLongCount, element.InstrumentationKind));
+            Assert.Throws<InvalidOperationException>(() => Merge(firstEdges, interpreterBlocks));
+
+            static PgoSchemaElem[] Merge(params PgoSchemaElem[][] profiles)
+            {
+                Type program = typeof(PgoFileType).Assembly.GetType("Microsoft.Diagnostics.Tools.Pgo.Program", throwOnError: true);
+                object[] arguments = [profiles.ToList(), null];
+                if (!(bool)program.GetMethod("TryMergeInstrumentationData", BindingFlags.Static | BindingFlags.NonPublic).Invoke(null, arguments))
+                    throw new InvalidOperationException("Incompatible instrumentation data.");
+
+                return (PgoSchemaElem[])arguments[1];
+            }
         }
 
         [Fact]

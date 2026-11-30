@@ -26,12 +26,6 @@ static ICorJitInfo::PgoInstrumentationKind R2RHistogramTableKind(const ICorJitIn
     }
 }
 
-static bool IsR2RHistogramTable(ICorJitInfo::PgoInstrumentationKind kind)
-{
-    using Kind = ICorJitInfo::PgoInstrumentationKind;
-    return kind == Kind::ValueHistogram || kind == Kind::HandleHistogramTypes || kind == Kind::HandleHistogramMethods;
-}
-
 // R2R code addresses 64-bit counters directly, including on wasm32.
 static const UINT PgoDataAlignment = 8;
 #else
@@ -139,17 +133,15 @@ public:
     StackSArray<TypeHandle> typeHandlesEncountered;
     StackSArray<MethodDesc*> methodsEncountered;
 private:
+    const PgoManager::HeaderList *pgoData;
     SArrayByteWriterFunctor byteWriter;
 public:
     SchemaAndDataWriter<SArrayByteWriterFunctor> writer;
 
     SchemaWriterFunctor(PgoManager::HeaderList *pgoData) :
-        SchemaWriterFunctor(pgoData->header.GetData())
-    {}
-
-    SchemaWriterFunctor(BYTE* instrumentationData) :
+        pgoData(pgoData),
         byteWriter(byteData),
-        writer(byteWriter, instrumentationData)
+        writer(byteWriter, pgoData->header.GetData())
     {}
 
     bool operator()(const ICorJitInfo::PgoInstrumentationSchema &schema)
@@ -209,259 +201,6 @@ void PgoManager::LogInstrumentationData()
 {
     if (ETW_EVENT_ENABLED(MICROSOFT_WINDOWS_DOTNETRUNTIME_PROVIDER_DOTNET_Context, JitInstrumentationDataVerbose))
     {
-#ifdef FEATURE_R2R_PGO
-        StackSArray<HeaderList*> headers;
-        EnumeratePGOHeaders([&headers](HeaderList* header)
-        {
-            headers.Append(header);
-            return true;
-        });
-        // Method details can load types. Do not emit events while holding the leaf PGO-manager lock.
-        MapSHash<MethodDesc*, COUNT_T> groups;
-        StackSArray<COUNT_T> next;
-        for (COUNT_T i = 0; i < headers.GetCount(); i++)
-        {
-            next.Append(UINT32_MAX);
-            COUNT_T first;
-            if (groups.Lookup(headers[i]->header.method, &first))
-            {
-                next[i] = next[first];
-                next[first] = i;
-            }
-            else
-            {
-                groups.Add(headers[i]->header.method, i);
-            }
-        }
-        auto tryLogMethodProfile = [&headers, &next](COUNT_T i)
-        {
-            HeaderList* primary = headers[i];
-
-            StackSArray<ICorJitInfo::PgoInstrumentationSchema> merged;
-            StackSArray<UINT64> counters;
-            struct HistogramSamples
-            {
-                const BYTE* data;
-                COUNT_T schemaIndex;
-                INT32 count;
-            };
-            StackSArray<HistogramSamples> histogramSamples;
-            HeaderList* interpreterSource = nullptr;
-            bool nonzero = false;
-            bool haveBlocks = false;
-            bool haveEdges = false;
-            for (COUNT_T j = i; j != UINT32_MAX; j = next[j])
-            {
-                HeaderList* source = headers[j];
-                if (source->header.codehash != primary->header.codehash || source->header.ilSize != primary->header.ilSize)
-                    return false;
-
-                StackSArray<ICorJitInfo::PgoInstrumentationSchema> schema;
-                auto appendSchema = [&schema](const ICorJitInfo::PgoInstrumentationSchema& item)
-                {
-                    schema.Append(item);
-                    return true;
-                };
-                if (!ReadInstrumentationSchemaWithLayout(source->header.GetData(),
-                    source->header.countsOffset, source->header.countsOffset, appendSchema))
-                    return false;
-
-                bool interpreterProfile = false;
-                for (COUNT_T k = 0; k < schema.GetCount(); k++)
-                    interpreterProfile |= schema[k].InstrumentationKind == ICorJitInfo::PgoInstrumentationKind::BasicBlockIntCount;
-                if (interpreterProfile)
-                {
-                    bool observed = false;
-                    for (COUNT_T k = 0; k < schema.GetCount(); k++)
-                    {
-                        const ICorJitInfo::PgoInstrumentationSchema& item = schema[k];
-                        if (item.InstrumentationKind != ICorJitInfo::PgoInstrumentationKind::BasicBlockIntCount)
-                            continue;
-                        const UINT32* counts = reinterpret_cast<const UINT32*>(source->header.GetData() + item.Offset);
-                        for (INT32 slot = 0; slot < item.Count; slot++)
-                            observed |= counts[slot] != 0;
-                    }
-                    if (observed || (j == i && next[j] == UINT32_MAX))
-                    {
-                        if (interpreterSource != nullptr)
-                            return false;
-                        interpreterSource = source;
-                    }
-                    continue;
-                }
-                for (COUNT_T k = 0; k < schema.GetCount(); k++)
-                {
-                    ICorJitInfo::PgoInstrumentationSchema item = schema[k];
-                    using Kind = ICorJitInfo::PgoInstrumentationKind;
-                    const Kind tableKind = R2RHistogramTableKind(item);
-                    const bool histogramCount = tableKind != Kind::None;
-                    const bool histogram = IsR2RHistogramTable(item.InstrumentationKind);
-                    UINT64 filled = 0;
-                    if (histogramCount)
-                    {
-                        if (item.Count != 1 || k + 1 == schema.GetCount() ||
-                            schema[k + 1].InstrumentationKind != tableKind ||
-                            schema[k + 1].ILOffset != item.ILOffset || schema[k + 1].Other != item.Other)
-                            return false;
-                        filled = *reinterpret_cast<const UINT64*>(source->header.GetData() + item.Offset);
-                        if (filled == 0)
-                        {
-                            k++;
-                            continue;
-                        }
-                    }
-                    else if (histogram)
-                    {
-                        if (k == 0 || R2RHistogramTableKind(schema[k - 1]) != item.InstrumentationKind ||
-                            schema[k - 1].ILOffset != item.ILOffset || schema[k - 1].Other != item.Other ||
-                            item.Count != ICorJitInfo::HandleHistogram32::SIZE)
-                            return false;
-                        filled = *reinterpret_cast<const UINT64*>(source->header.GetData() + schema[k - 1].Offset);
-                    }
-                    haveBlocks |= item.InstrumentationKind == ICorJitInfo::PgoInstrumentationKind::BasicBlockLongCount;
-                    haveEdges |= item.InstrumentationKind == ICorJitInfo::PgoInstrumentationKind::EdgeLongCount;
-                    if (haveBlocks && haveEdges)
-                        return false;
-                    bool counter = histogramCount ||
-                        item.InstrumentationKind == ICorJitInfo::PgoInstrumentationKind::BasicBlockLongCount ||
-                        item.InstrumentationKind == ICorJitInfo::PgoInstrumentationKind::EdgeLongCount;
-                    if ((!counter && !histogram && item.InstrumentationKind != ICorJitInfo::PgoInstrumentationKind::NumRuns &&
-                        item.InstrumentationKind != ICorJitInfo::PgoInstrumentationKind::Version) || item.Count < 0 ||
-                        (counter && item.Count == 0))
-                        return false;
-
-                    COUNT_T match = 0;
-                    for (; match < merged.GetCount(); match++)
-                    {
-                        const ICorJitInfo::PgoInstrumentationSchema& existing = merged[match];
-                        if (existing.InstrumentationKind == item.InstrumentationKind &&
-                            existing.ILOffset == item.ILOffset && existing.Other == item.Other)
-                        {
-                            if (!histogram && existing.Count != item.Count)
-                                return false;
-                            break;
-                        }
-                    }
-                    // Duplicate record identities within one allocation cannot describe a complete CFG.
-                    for (COUNT_T previous = 0; previous < k; previous++)
-                    {
-                        if (schema[previous].InstrumentationKind == item.InstrumentationKind &&
-                            schema[previous].ILOffset == item.ILOffset && schema[previous].Other == item.Other)
-                            return false;
-                    }
-
-                    if (match == merged.GetCount())
-                    {
-                        // The normal reconstructor treats non-tree edges omitted by import folding as zero.
-                        item.Offset = counters.GetCount() * sizeof(UINT64);
-                        for (INT32 count = 0; count < (counter ? item.Count : 0); count++)
-                            counters.Append(0);
-                        if (histogram)
-                            item.Count = 0;
-                        merged.Append(item);
-                    }
-                    if (histogram)
-                    {
-                        INT32 count = static_cast<INT32>(min(filled, static_cast<UINT64>(schema[k].Count)));
-                        if (merged[match].Count > INT32_MAX - count)
-                            ThrowOutOfMemory();
-                        merged[match].Count += count;
-                        histogramSamples.Append({source->header.GetData() + schema[k].Offset, match, count});
-                    }
-                    if (counter)
-                    {
-                        for (INT32 count = 0; count < item.Count; count++)
-                        {
-                            UINT64 value = *reinterpret_cast<const UINT64*>(source->header.GetData() +
-                                schema[k].Offset + static_cast<size_t>(count) * sizeof(UINT64));
-                            nonzero |= value != 0;
-                            // Saturation preserves evidence of execution if cumulative allocations exceed 64 bits.
-                            UINT64& accumulated = counters[static_cast<COUNT_T>(merged[match].Offset / sizeof(UINT64)) + count];
-                            accumulated = value > UINT64_MAX - accumulated ? UINT64_MAX : accumulated + value;
-                        }
-                    }
-                }
-            }
-            // An unobserved allocation does not make the other producer's profile incompatible.
-            if (interpreterSource != nullptr)
-            {
-                if (nonzero)
-                    return false;
-
-                SchemaWriterFunctor writer(interpreterSource);
-                if (!ReadInstrumentationSchemaWithLayout(interpreterSource->header.GetData(),
-                    interpreterSource->header.countsOffset, interpreterSource->header.countsOffset, writer) ||
-                    !writer.writer.Finish())
-                    return false;
-                ETW::MethodLog::LogMethodInstrumentationData(primary->header.method,
-                    writer.byteData.GetCount(), writer.byteData.GetElements(),
-                    writer.typeHandlesEncountered.GetElements(), writer.typeHandlesEncountered.GetCount(),
-                    writer.methodsEncountered.GetElements(), writer.methodsEncountered.GetCount());
-                return true;
-            }
-            if (!nonzero)
-                return true;
-
-            if (histogramSamples.GetCount() != 0)
-            {
-                // Append filled samples, not uninitialized slots. Keep each count/table pair in schema order.
-                S_SIZE_T byteSize = S_SIZE_T(counters.GetCount()) * S_SIZE_T(sizeof(UINT64));
-                for (COUNT_T j = 0; j < merged.GetCount(); j++)
-                {
-                    ICorJitInfo::PgoInstrumentationSchema& item = merged[j];
-                    if (IsR2RHistogramTable(item.InstrumentationKind))
-                    {
-                        UINT alignment = InstrumentationKindToAlignment(item.InstrumentationKind);
-                        S_SIZE_T paddedSize = byteSize + S_SIZE_T(alignment - 1);
-                        if (paddedSize.IsOverflow())
-                            ThrowOutOfMemory();
-                        item.Offset = paddedSize.Value() & ~static_cast<size_t>(alignment - 1);
-                        byteSize = S_SIZE_T(item.Offset) +
-                            S_SIZE_T(item.Count) * S_SIZE_T(InstrumentationKindToSize(item.InstrumentationKind));
-                        item.Count = 0;
-                    }
-                }
-                S_SIZE_T roundedSize = byteSize + S_SIZE_T(sizeof(UINT64) - 1);
-                if (roundedSize.IsOverflow())
-                    ThrowOutOfMemory();
-                counters.SetCount(static_cast<COUNT_T>(roundedSize.Value() / sizeof(UINT64)));
-            }
-            BYTE* mergedData = reinterpret_cast<BYTE*>(counters.GetElements());
-            for (COUNT_T j = 0; j < histogramSamples.GetCount(); j++)
-            {
-                const HistogramSamples& samples = histogramSamples[j];
-                ICorJitInfo::PgoInstrumentationSchema& item = merged[samples.schemaIndex];
-                size_t sampleSize = InstrumentationKindToSize(item.InstrumentationKind);
-                memcpy(mergedData + item.Offset + static_cast<size_t>(item.Count) * sampleSize,
-                    samples.data, static_cast<size_t>(samples.count) * sampleSize);
-                item.Count += samples.count;
-            }
-            SchemaWriterFunctor writer(mergedData);
-            for (COUNT_T j = 0; j < merged.GetCount(); j++)
-            {
-                if (!writer(merged[j]))
-                    return false;
-            }
-            if (!writer.writer.Finish())
-                return false;
-            ETW::MethodLog::LogMethodInstrumentationData(primary->header.method,
-                writer.byteData.GetCount(), writer.byteData.GetElements(),
-                writer.typeHandlesEncountered.GetElements(), writer.typeHandlesEncountered.GetCount(),
-                writer.methodsEncountered.GetElements(), writer.methodsEncountered.GetCount());
-            return true;
-        };
-
-        for (COUNT_T i = 0; i < headers.GetCount(); i++)
-        {
-            MethodDesc* method = headers[i]->header.method;
-            COUNT_T first;
-            if (groups.Lookup(method, &first) && first == i && !tryLogMethodProfile(i))
-            {
-                minipal_log_print_error("Skipping incompatible PGO instrumentation schemas for method token 0x%08x.\n",
-                    method->GetMemberDef());
-            }
-        }
-#else
         EnumeratePGOHeaders([](HeaderList *pgoData)
         {
             SchemaWriterFunctor schemaWriter(pgoData);
@@ -478,7 +217,6 @@ void PgoManager::LogInstrumentationData()
 
             return true;
         });
-#endif // FEATURE_R2R_PGO
     }
 }
 

@@ -57,9 +57,12 @@ namespace Microsoft.Diagnostics.Tools.Pgo
 
     class MethodChunks
     {
-        public bool Done = false;
+        // The runtime reports each instrumentation allocation for a method as its own chunk sequence.
+        public List<byte[]> CompletedData = new List<byte[]>();
         public List<byte[]> InstrumentationData = new List<byte[]>();
         public int LastChunk = -1;
+        public long PresenceEventIndex = -1;
+        public double PresenceTimestamp;
     }
 
     class PgoDataLoader : IPgoSchemaDataLoader<TypeSystemEntityOrUnknown, TypeSystemEntityOrUnknown>
@@ -173,6 +176,56 @@ namespace Microsoft.Diagnostics.Tools.Pgo
                 (flags & (MethodFlags.Dynamic | MethodFlags.JitHelper)) == 0 &&
                 (methodToken & unchecked((int)0xFF000000)) == 0x06000000 &&
                 (methodToken & 0x00FFFFFF) != 0;
+        }
+
+        private static bool IsKind(PgoSchemaElem element, PgoInstrumentationKind kind)
+            => (element.InstrumentationKind & PgoInstrumentationKind.DescriptorMask) == (kind & PgoInstrumentationKind.DescriptorMask);
+
+        private static bool HasObservedCounts(PgoSchemaElem[] schema)
+            => schema.Any(element => element.DataHeldInDataLong && element.DataLong != 0 &&
+                (IsKind(element, PgoInstrumentationKind.BasicBlockIntCount) || IsKind(element, PgoInstrumentationKind.EdgeIntCount) ||
+                 IsKind(element, PgoInstrumentationKind.HandleHistogramIntCount) || IsKind(element, PgoInstrumentationKind.ValueHistogramIntCount)));
+
+        // Combines the allocations reported for one method, for example ReadyToRun inlinee copies and interpreter code.
+        // Returns true with a null schema when no allocation observed execution, and false when the data is incompatible.
+        private static bool TryMergeInstrumentationData(List<PgoSchemaElem[]> profiles, out PgoSchemaElem[] merged)
+        {
+            merged = null;
+            if (profiles.Count <= 1)
+            {
+                merged = profiles.FirstOrDefault();
+                return true;
+            }
+
+            // An allocation that never executed (such as an inlinee on a cold path) carries no evidence.
+            PgoSchemaElem[][] observed = profiles.Where(HasObservedCounts).ToArray();
+            if (observed.Length <= 1)
+            {
+                merged = observed.FirstOrDefault();
+                return true;
+            }
+
+            try
+            {
+                // Allocations from one process are a single run.
+                merged = PgoProcessor.Merge<TypeSystemEntityOrUnknown, TypeSystemEntityOrUnknown>(observed)
+                    .Where(element => element.InstrumentationKind != PgoInstrumentationKind.NumRuns).ToArray();
+            }
+            catch (Exception)
+            {
+                merged = null;
+                return false;
+            }
+
+            // The JIT reconstructs a profile from either block or edge counts, not both.
+            if (merged.Any(element => IsKind(element, PgoInstrumentationKind.BasicBlockIntCount)) &&
+                merged.Any(element => IsKind(element, PgoInstrumentationKind.EdgeIntCount)))
+            {
+                merged = null;
+                return false;
+            }
+
+            return true;
         }
 
         private static int Main(string[] args) =>
@@ -1778,24 +1831,49 @@ namespace Microsoft.Diagnostics.Tools.Pgo
                         }
                         const int FinalChunkFlag = unchecked((int)0x80000000);
                         int chunkIndex = methodFlags & ~FinalChunkFlag;
-                        if ((chunkIndex != (perMethodChunks.LastChunk + 1)) || perMethodChunks.Done)
+                        if (chunkIndex != (perMethodChunks.LastChunk + 1))
                         {
                             instrumentationDataByMethod.Remove(method);
                             return;
                         }
-                        perMethodChunks.LastChunk = perMethodChunks.InstrumentationData.Count;
+                        perMethodChunks.LastChunk = chunkIndex;
                         perMethodChunks.InstrumentationData.Add(data);
                         if ((methodFlags & FinalChunkFlag) == FinalChunkFlag)
                         {
-                            perMethodChunks.Done = true;
+                            perMethodChunks.CompletedData.Add(perMethodChunks.InstrumentationData.SelectMany(chunk => chunk).ToArray());
+                            perMethodChunks.InstrumentationData.Clear();
+                            perMethodChunks.LastChunk = -1;
                             // Load/JIT events already applied the time window; the flush time is a fallback only.
-                            if (!methodsWithTimedLoadEvents.Contains(method) &&
+                            if (perMethodChunks.PresenceEventIndex < 0 &&
+                                !methodsWithTimedLoadEvents.Contains(method) &&
                                 timestamp >= excludeEventsBefore && timestamp <= excludeEventsAfter &&
                                 PassesMethodFilter(includeMethods, excludeMethods, methodName ?? method.ToString()))
                             {
-                                methodsToAttemptToPrepare.TryAdd(eventIndex,
-                                    new ProcessedMethodData(timestamp, method, "InstrumentationData"));
+                                perMethodChunks.PresenceEventIndex = eventIndex;
+                                perMethodChunks.PresenceTimestamp = timestamp;
                             }
+                        }
+                    }
+                }
+
+                PgoDataLoader pgoDataLoader = new PgoDataLoader(idParser);
+                Dictionary<MethodDesc, PgoSchemaElem[]> instrumentationData = new Dictionary<MethodDesc, PgoSchemaElem[]>();
+                foreach ((MethodDesc method, MethodChunks chunks) in instrumentationDataByMethod)
+                {
+                    List<PgoSchemaElem[]> profiles = chunks.CompletedData.Select(data =>
+                        PgoProcessor.ParsePgoData<TypeSystemEntityOrUnknown, TypeSystemEntityOrUnknown>(pgoDataLoader,
+                            new PgoProcessor.PgoEncodedCompressedIntParser(data, 0), true).ToArray()).ToList();
+                    if (!TryMergeInstrumentationData(profiles, out PgoSchemaElem[] schema))
+                    {
+                        PrintWarning($"Skipping incompatible instrumentation data for {method}.");
+                    }
+                    else if (schema is not null)
+                    {
+                        instrumentationData.Add(method, schema);
+                        if (chunks.PresenceEventIndex >= 0 && HasObservedCounts(schema))
+                        {
+                            methodsToAttemptToPrepare.TryAdd(chunks.PresenceEventIndex,
+                                new ProcessedMethodData(chunks.PresenceTimestamp, method, "InstrumentationData"));
                         }
                     }
                 }
@@ -1888,8 +1966,6 @@ namespace Microsoft.Diagnostics.Tools.Pgo
                 HashSet<MethodDesc> methodsInListAlready = new HashSet<MethodDesc>();
                 List<ProcessedMethodData> methodsUsedInProcess = new List<ProcessedMethodData>();
 
-                PgoDataLoader pgoDataLoader = new PgoDataLoader(idParser);
-
                 foreach (var entry in methodsToAttemptToPrepare)
                 {
                     if (methodsInListAlready.Add(entry.Value.Method))
@@ -1900,25 +1976,9 @@ namespace Microsoft.Diagnostics.Tools.Pgo
                             exclusiveSamples.TryGetValue(methodData.Method, out methodData.ExclusiveWeight);
                             callGraph.TryGetValue(methodData.Method, out methodData.WeightedCallData);
                         }
-                        if (instrumentationDataByMethod.TryGetValue(methodData.Method, out MethodChunks chunks))
+                        if (instrumentationData.TryGetValue(methodData.Method, out PgoSchemaElem[] schemaElems))
                         {
-                            int size = 0;
-                            foreach (byte[] arr in chunks.InstrumentationData)
-                            {
-                                size += arr.Length;
-                            }
-
-                            byte[] instrumentationData = new byte[size];
-                            int offset = 0;
-
-                            foreach (byte[] arr in chunks.InstrumentationData)
-                            {
-                                arr.CopyTo(instrumentationData, offset);
-                                offset += arr.Length;
-                            }
-
-                            var intDecompressor = new PgoProcessor.PgoEncodedCompressedIntParser(instrumentationData, 0);
-                            methodData.InstrumentationData = PgoProcessor.ParsePgoData<TypeSystemEntityOrUnknown, TypeSystemEntityOrUnknown>(pgoDataLoader, intDecompressor, true).ToArray();
+                            methodData.InstrumentationData = schemaElems;
                         }
                         else
                         {
