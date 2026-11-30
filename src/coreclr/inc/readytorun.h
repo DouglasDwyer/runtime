@@ -183,9 +183,9 @@ struct READYTORUN_SECTION
 
 // PgoInstrumentationSchemas version 1 consists of little-endian UInt32 values:
 // version, schemaCount, then schemaCount + 1 section-relative offsets (including the end offset).
-// Each blob contains recordCount, totalCounterBytes, then recordCount records of
-// kind, ILOffset, Count, Other, counterOffset. Signed fields retain their Int32 bit patterns.
-// Counter offsets describe target layouts; storage is allocated at load time, never stored in the image.
+// Each blob contains recordCount, then recordCount records of kind, ILOffset, Count, Other.
+// Signed fields retain their Int32 bit patterns. Counter storage is allocated at load time, never stored
+// in the image; compiler and runtime derive the same counter offsets from the records.
 
 enum class ReadyToRunImportSectionType : uint8_t
 {

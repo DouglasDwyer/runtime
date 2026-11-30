@@ -3704,9 +3704,9 @@ namespace Internal.JitInterface
                     return HRESULT.E_NOTIMPL;
 
                 Span<PgoInstrumentationSchema> schema = new(pSchema, checked((int)countSchemaItems));
-                int size = PgoInstrumentationSchemaTableNode.Layout(schema, _compilation.NodeFactory.Target.PointerSize);
+                PgoInstrumentationSchemaTableNode.Layout(schema, _compilation.NodeFactory.Target.PointerSize);
                 PgoInstrumentationSchemaTableNode table = _compilation.NodeFactory.PgoInstrumentationSchemas;
-                PgoInstrumentationSchemaTableNode.Entry schemaEntry = table.Add(schema, size);
+                PgoInstrumentationSchemaTableNode.Entry schemaEntry = table.Add(schema);
                 foreach (var existing in _wasmPgoCells)
                 {
                     if (existing.Method == target && existing.Schema == schemaEntry)

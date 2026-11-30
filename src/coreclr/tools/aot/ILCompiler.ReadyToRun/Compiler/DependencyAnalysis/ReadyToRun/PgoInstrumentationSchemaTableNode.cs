@@ -27,7 +27,7 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
         private readonly Dictionary<(MethodDesc Method, Entry Schema), PrecodeHelperImport> _imports = new();
         private Entry[] _orderedEntries;
 
-        internal static int Layout(Span<PgoInstrumentationSchema> schema, int pointerSize)
+        internal static void Layout(Span<PgoInstrumentationSchema> schema, int pointerSize)
         {
             int offset = 0;
             foreach (ref PgoInstrumentationSchema record in schema)
@@ -48,24 +48,20 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
                 record.Offset = new IntPtr(offset);
                 offset = checked(offset + size * record.Count);
             }
-
-            return checked((offset + 7) & -8);
         }
 
-        public Entry Add(ReadOnlySpan<PgoInstrumentationSchema> schema, int dataSize)
+        public Entry Add(ReadOnlySpan<PgoInstrumentationSchema> schema)
         {
-            byte[] data = new byte[checked(8 + schema.Length * 20)];
+            byte[] data = new byte[checked(4 + schema.Length * 16)];
             BinaryPrimitives.WriteInt32LittleEndian(data, schema.Length);
-            BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(4), dataSize);
             for (int i = 0; i < schema.Length; i++)
             {
                 PgoInstrumentationSchema record = schema[i];
-                Span<byte> output = data.AsSpan(8 + i * 20, 20);
+                Span<byte> output = data.AsSpan(4 + i * 16, 16);
                 BinaryPrimitives.WriteUInt32LittleEndian(output, (uint)record.InstrumentationKind);
                 BinaryPrimitives.WriteInt32LittleEndian(output.Slice(4), record.ILOffset);
                 BinaryPrimitives.WriteInt32LittleEndian(output.Slice(8), record.Count);
                 BinaryPrimitives.WriteInt32LittleEndian(output.Slice(12), record.Other);
-                BinaryPrimitives.WriteInt32LittleEndian(output.Slice(16), checked((int)record.Offset));
             }
 
             lock (_entries)

@@ -996,7 +996,7 @@ void ReadyToRunLoadedImage::EnsurePgoSchemaOffsetsValidated(const BYTE* section,
     for (UINT32 i = 0; i <= schemaCount; i++)
     {
         UINT32 offset = ReadPgoSchemaUInt32(section + 8 + i * 4);
-        if (offset > sectionSize || (i == 0 ? offset != previousOffset : offset < previousOffset || offset - previousOffset < 8))
+        if (offset > sectionSize || (i == 0 ? offset != previousOffset : offset < previousOffset || offset - previousOffset < 4))
             COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
         previousOffset = offset;
     }
@@ -1027,23 +1027,20 @@ BYTE* PgoManager::allocPgoInstrumentationFromR2RSchema(Module* imageModule, Meth
     UINT32 start = ReadPgoSchemaUInt32(section + 8 + schemaIndex * 4);
     UINT32 end = ReadPgoSchemaUInt32(section + 12 + schemaIndex * 4);
     UINT32 recordCount = ReadPgoSchemaUInt32(section + start);
-    UINT32 dataBytes = ReadPgoSchemaUInt32(section + start + 4);
-    if (recordCount == 0 || recordCount > (end - start - 8) / 20 || end - start - 8 != recordCount * 20)
+    if (recordCount == 0 || recordCount > (end - start - 4) / 16 || end - start - 4 != recordCount * 16)
         COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
 
     StackSArray<ICorJitInfo::PgoInstrumentationSchema> schema;
     ICorJitInfo::PgoInstrumentationSchema previous = {};
-    UINT32 storageEnd = 0;
     COR_ILMETHOD_DECODER ilHeader(method->GetILHeader());
     for (UINT32 i = 0; i < recordCount; i++)
     {
-        const BYTE* record = section + start + 8 + i * 20;
+        const BYTE* record = section + start + 4 + i * 16;
         ICorJitInfo::PgoInstrumentationSchema item = {};
         item.InstrumentationKind = static_cast<ICorJitInfo::PgoInstrumentationKind>(ReadPgoSchemaUInt32(record));
         item.ILOffset = static_cast<INT32>(ReadPgoSchemaUInt32(record + 4));
         item.Count = static_cast<INT32>(ReadPgoSchemaUInt32(record + 8));
         item.Other = static_cast<INT32>(ReadPgoSchemaUInt32(record + 12));
-        UINT32 offset = ReadPgoSchemaUInt32(record + 16);
         using Kind = ICorJitInfo::PgoInstrumentationKind;
         const Kind expectedTable = R2RHistogramTableKind(previous);
         if (expectedTable != Kind::None && item.InstrumentationKind != expectedTable)
@@ -1093,29 +1090,17 @@ BYTE* PgoManager::allocPgoInstrumentationFromR2RSchema(Module* imageModule, Meth
                 COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
         }
 
-        UINT32 size = InstrumentationKindToSize(item.InstrumentationKind);
-        S_SIZE_T previousEnd = S_SIZE_T(previous.Offset) +
-            S_SIZE_T(InstrumentationKindToSize(previous.InstrumentationKind)) * S_SIZE_T(previous.Count);
-        S_SIZE_T recordBytes = S_SIZE_T(size) * S_SIZE_T(item.Count);
-        if (previousEnd.IsOverflow() || previousEnd.Value() > UINT32_MAX - 7 || recordBytes.IsOverflow() ||
-            recordBytes.Value() > UINT32_MAX)
-            COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
-        LayoutR2RPgoInstrumentationSchema(previous, &item);
-        if (item.Offset != offset || offset > UINT32_MAX - recordBytes.Value() || offset < storageEnd)
-            COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
         for (UINT32 j = 0; j < i; j++)
         {
             if (schema[j].InstrumentationKind == item.InstrumentationKind &&
                 schema[j].ILOffset == item.ILOffset && schema[j].Other == item.Other)
                 COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
         }
-        storageEnd = offset + static_cast<UINT32>(recordBytes.Value());
         previous = item;
         schema.Append(item);
     }
-    if (storageEnd > UINT32_MAX - 7 || dataBytes != ((storageEnd + 7) & ~7u) || dataBytes == 0)
-        COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
 
+    // Counter offsets are re-derived by the same layout the compiler used.
     BYTE* data;
     IfFailThrow(allocPgoInstrumentationBySchema(method, &ilHeader, schema.OpenRawBuffer(), recordCount, &data));
     schema.CloseRawBuffer();

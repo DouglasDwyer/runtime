@@ -82,28 +82,27 @@ public class WasmArgumentLayoutTests
             new() { InstrumentationKind = CompilerPgo.PgoInstrumentationKind.EdgeLongCount, Other = 24, Count = 1 },
             new() { InstrumentationKind = CompilerPgo.PgoInstrumentationKind.EdgeLongCount, ILOffset = 12, Count = 1 },
         ];
-        int edgeSize = PgoInstrumentationSchemaTableNode.Layout(edges, sizeof(uint));
-        int alternateSize = PgoInstrumentationSchemaTableNode.Layout(alternateEdges, sizeof(uint));
+        PgoInstrumentationSchemaTableNode.Layout(edges, sizeof(uint));
+        PgoInstrumentationSchemaTableNode.Layout(alternateEdges, sizeof(uint));
+        Assert.Equal(0, (int)edges[0].Offset);
+        Assert.Equal(8, (int)edges[1].Offset);
         PgoInstrumentationSchemaTableNode table = new();
         if (reverse)
-            table.Add(alternateEdges, alternateSize);
-        var edgeEntry = table.Add(edges, edgeSize);
-        table.Add(alternateEdges, alternateSize);
-        Assert.Same(edgeEntry, table.Add(edges, edgeSize));
+            table.Add(alternateEdges);
+        var edgeEntry = table.Add(edges);
+        table.Add(alternateEdges);
+        Assert.Same(edgeEntry, table.Add(edges));
 
         PgoInstrumentationSchemaTableNode comparison = new();
-        comparison.Add(alternateEdges, alternateSize);
-        comparison.Add(edges, edgeSize);
+        comparison.Add(alternateEdges);
+        comparison.Add(edges);
         byte[] data = table.Encode();
         Assert.Equal(comparison.Encode(), data);
         Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(4)));
         int blobOffset = BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(8 + table.GetIndex(edgeEntry) * 4));
         Assert.Equal(2, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset)));
-        Assert.Equal(16, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 4)));
-        Assert.Equal(12, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 20)));
-        Assert.Equal(0, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 24)));
-        Assert.Equal(12, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 32)));
-        Assert.Equal(8, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 44)));
+        Assert.Equal(12, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 16)));
+        Assert.Equal(12, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(blobOffset + 24)));
         Assert.Equal(data.Length, BinaryPrimitives.ReadInt32LittleEndian(data.AsSpan(16)));
     }
 
