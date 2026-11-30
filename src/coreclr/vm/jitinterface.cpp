@@ -12688,8 +12688,9 @@ HRESULT CEECodeGenInfo::allocPgoInstrumentationBySchema(
 
 #ifdef FEATURE_PGO
 
+    // Only try instrumenting tiering-eligible methods, unless interpreter PGO is enabled, in
+    // which case we instrument every method for offline profile collection.
     MethodDesc* pMD = (MethodDesc*)ftnHnd;
-    // Interpreter PGO collects offline data independently of tiering eligibility.
     if (pMD->IsEligibleForTieredCompilation() || InterpreterPgoInstrumentationEnabled())
     {
         hr = PgoManager::allocPgoInstrumentationBySchema(pMD, m_ILHeader, pSchema, countSchemaItems, pInstrumentationData);
