@@ -457,9 +457,9 @@ dotnet publish -c Release
 ```
 
 The publish compiles both application and framework assemblies with instrumentation.
-It does not substitute uninstrumented prebuilt framework images. The build rejects
-Mono, other runtime identifiers, threads, disabled diagnostics, and non-ReadyToRun
-publishing with this property set. Ordinary builds ignore the property.
+It does not substitute uninstrumented prebuilt framework images. Publishing rejects
+threads and disabled diagnostics with this property set. Builds and publishes
+without ReadyToRun ignore the property.
 Use a wasm-capable
 crossgen2 matching the runtime. Instrumented ReadyToRun images carry their counter
 schemas in section 129, using format 34.2. The SDK enables Crossgen2's

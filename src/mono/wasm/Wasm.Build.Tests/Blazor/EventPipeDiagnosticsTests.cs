@@ -1165,10 +1165,8 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
     }
 
     [Theory]
-    [InlineData("-p:PublishReadyToRun=false", "PublishReadyToRunPgoInstrumentation requires PublishReadyToRun=true")]
     [InlineData("-p:EnableDiagnostics=false", "PublishReadyToRunPgoInstrumentation requires EnableDiagnostics=true")]
     [InlineData("-p:WasmEnableThreads=true", "PublishReadyToRunPgoInstrumentation supports only single-threaded")]
-    [InlineData("-p:PublishReadyToRunPgoInstrumentation=all", "PublishReadyToRunPgoInstrumentation must be true or false")]
     [TestCategory("no-workload")]
     public void BlazorPgoRejectsUnsupportedConfiguration(string extraArgs, string expectedError)
     {
