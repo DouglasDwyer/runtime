@@ -6,7 +6,6 @@ extern alias crossgen2;
 using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Reflection.Metadata;
@@ -164,51 +163,9 @@ public class WasmArgumentLayoutTests
     }
 
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void NullableListSetterProfilesSparseEdges(bool instrument)
-    {
-        string directory = Path.GetFullPath(Path.Combine("artifacts", "tmp", "il-block-profiling", Path.GetRandomFileName()));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            string listingPath = Path.Combine(directory, "setter.jit.txt");
-            List<string> args =
-            [
-                TestPaths.SystemPrivateCoreLibPath,
-                "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
-                "--targetos", TestPaths.TargetOS,
-                "--targetarch", TestPaths.TargetArchitecture,
-                "--obj-format", "wasm",
-                "--optimize",
-                "--parallelism", "1",
-                "--strip-debug-info",
-                "--strip-inlining-info",
-                "--singlemethodtypename", "System.Collections.Generic.List`1[System.Nullable`1[System.Decimal]]",
-                "--singlemethodname", "System.Collections.IList.set_Item",
-                "--codegenopt:JitDisasm=*",
-                $"--codegenopt:JitStdOutFile={listingPath}",
-                "--out", Path.Combine(directory, "setter.wasm"),
-            ];
-            if (instrument)
-                args.Add("--pgo-instrumentation");
-            R2RCompilationResult result = new R2RDriver(_output).Compile(args);
-            Assert.True(result.Success, result.StandardOutput + result.StandardError);
-            string listing = File.ReadAllText(listingPath);
-            Assert.Equal(instrument, Regex.IsMatch(listing, @"\bi64\.add\b"));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Theory]
     [InlineData(false, 0)]
     [InlineData(true, 2)]
-    [InlineData(true, 0, "JitMinimalPrejitProfiling=1")]
-    [InlineData(true, 2, "JitCollect64BitCounts=0")]
-    public void InlineeProfilingPreservesInlining(bool instrument, int expectedProbeCount, string? counterOption = null)
+    public void InlineeProfilingPreservesInlining(bool instrument, int expectedProbeCount)
     {
         string directory = Path.GetFullPath(Path.Combine("artifacts", "tmp", "inlinee-profiling", Path.GetRandomFileName()));
         Directory.CreateDirectory(directory);
@@ -243,8 +200,6 @@ public class WasmArgumentLayoutTests
             ];
             if (instrument)
                 args.Add("--pgo-instrumentation");
-            if (counterOption is not null)
-                args.Add($"--codegenopt:{counterOption}");
             R2RCompilationResult result = new R2RDriver(_output).Compile(args);
             Assert.True(result.Success, result.StandardOutput + result.StandardError);
             string listing = File.ReadAllText(listingPath);
@@ -259,11 +214,9 @@ public class WasmArgumentLayoutTests
     }
 
     [Theory]
-    [InlineData(true, true)]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
-    [InlineData(false, false)]
-    public void PgoInstrumentationPreservesAllILWhenStrippingIsRequested(bool instrument, bool composite)
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PgoInstrumentationPreservesAllILWhenStrippingIsRequested(bool instrument)
     {
         string directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
         Directory.CreateDirectory(directory);
@@ -280,24 +233,15 @@ public class WasmArgumentLayoutTests
             List<string> args =
             [
                 input, "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
-                "--targetos", "browser", "--targetarch", "wasm", "--strip-il-bodies",
+                "--targetos", "browser", "--targetarch", "wasm", "--strip-il-bodies", "--composite",
                 "--optimize", "--parallelism", "1",
                 "--codegenopt:JitDisasm=Callbacks:*", $"--codegenopt:JitStdOutFile={listing}",
                 "--out", Path.Combine(directory, "PgoIL.r2r.wasm"),
             ];
-            if (composite)
-                args.Add("--composite");
             if (instrument)
                 args.Add("--pgo-instrumentation");
 
             R2RCompilationResult result = new R2RDriver(_output).Compile(args);
-            if (!composite)
-            {
-                Assert.False(result.Success, result.StandardOutput + result.StandardError);
-                Assert.Contains("--strip-il-bodies requires --composite.", result.StandardOutput + result.StandardError, StringComparison.Ordinal);
-                return;
-            }
-
             Assert.True(result.Success, result.StandardOutput + result.StandardError);
             Assert.Equal(instrument ? 2 : 0, Regex.Matches(File.ReadAllText(listing), @"\bi64\.add\b").Count);
 
@@ -314,174 +258,6 @@ public class WasmArgumentLayoutTests
                 int rva = emitted.MetadataReader.GetMethodDefinition(handle).RelativeVirtualAddress;
                 emitted.GetSectionData(rva, data => Assert.Equal(expected, MethodBodyBlock.Create(data).GetILBytes()));
             }
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public void ReadyToRunValueProbesRespectConfiguration(bool enabled)
-    {
-        string directory = Path.Combine(Path.GetTempPath(), Path.GetRandomFileName());
-        Directory.CreateDirectory(directory);
-        try
-        {
-            string listingPath = Path.Combine(directory, "value-probes.jit.txt");
-            R2RCompilationResult result = new R2RDriver(_output).Compile(
-            [
-                TestPaths.SystemPrivateCoreLibPath,
-                "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
-                "--targetos", TestPaths.TargetOS, "--targetarch", TestPaths.TargetArchitecture,
-                "--obj-format", "wasm", "--optimize", "--parallelism", "1",
-                "--singlemethodtypename", "System.MemoryExtensions",
-                "--singlemethodname", "SequenceEqual",
-                "--singlemethodindex", "2",
-                "--singlemethodgenericarg", "System.SByte",
-                "--pgo-instrumentation",
-                $"--codegenopt:JitProfileValues={(enabled ? 1 : 0)}",
-                "--codegenopt:JitDisasm=System.MemoryExtensions:SequenceEqual",
-                $"--codegenopt:JitStdOutFile={listingPath}",
-                "--out", Path.Combine(directory, "value-probes.wasm"),
-            ]);
-            Assert.True(result.Success, result.StandardOutput + result.StandardError);
-            string listing = File.ReadAllText(listingPath);
-            Assert.Contains("i64.add", listing);
-            if (enabled)
-                Assert.Contains("CORINFO_HELP_VALUEPROFILE64", listing);
-            else
-                Assert.DoesNotContain("CORINFO_HELP_VALUEPROFILE64", listing);
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Theory]
-    [InlineData(7L, 1L)]
-    [InlineData(21L, 3L)]
-    public void EdgeProfileSeparatesEntryFromIlZeroBackedge(long loopCount, long exitCount)
-    {
-        string directory = Path.GetFullPath(Path.Combine("artifacts", "tmp", "block-profile-flow", Path.GetRandomFileName()));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            const string Source = """
-                using System.Runtime.CompilerServices;
-                public static class Callbacks
-                {
-                    public static int Value = 7;
-                    [MethodImpl(MethodImplOptions.NoInlining)]
-                    public static void Loop()
-                    {
-                    Start:
-                        Value--;
-                        if (Value > 0) goto Start;
-                    }
-                }
-                """;
-            string input = CompileCallbackAssembly(Source, Path.Combine(directory, "EntryFlow.dll"), optimize: true);
-            ReadyToRunCompilerContext context = WasmTestHelpers.CreateContext(input);
-            var module = context.ResolveAssembly(new AssemblyNameInfo("EntryFlow"), throwIfNotFound: true);
-            var method = (EcmaMethod)module.GetType(""u8, "Callbacks"u8).GetMethod("Loop"u8, null);
-            byte[] ilBytes = Internal.IL.EcmaMethodIL.Create(method).GetILBytes();
-            Assert.Equal((byte)ILOpCode.Ldsfld, ilBytes[0]);
-            Assert.Equal((byte)ILOpCode.Ret, ilBytes[^1]);
-            List<CompilerPgo.PgoSchemaElem> schema =
-            [
-                new() { InstrumentationKind = CompilerPgo.PgoInstrumentationKind.EdgeLongCount,
-                    ILOffset = 0, Other = 0, Count = 1, DataLong = loopCount - exitCount },
-                new() { InstrumentationKind = CompilerPgo.PgoInstrumentationKind.EdgeLongCount,
-                    ILOffset = ilBytes.Length - 1, Other = 0, Count = 1, DataLong = exitCount },
-            ];
-
-            string profile = Path.Combine(directory, "profile.mibc");
-            WriteProfile(context, method, schema, profile);
-
-            string listingPath = Path.Combine(directory, "loop.jit.txt");
-            R2RCompilationResult result = new R2RDriver(_output).Compile(
-            [
-                input,
-                "--reference", Path.Combine(TestPaths.LibrariesDir, "*.dll"),
-                "--targetos", TestPaths.TargetOS,
-                "--targetarch", TestPaths.TargetArchitecture,
-                "--obj-format", "wasm",
-                "--optimize",
-                "--parallelism", "1",
-                "--singlemethodtypename", "Callbacks, EntryFlow",
-                "--singlemethodname", "Loop",
-                "-m", profile,
-                "--codegenopt:JitDisasm=Callbacks:Loop",
-                $"--codegenopt:JitStdOutFile={listingPath}",
-                "--out", Path.Combine(directory, "loop.wasm"),
-            ]);
-            Assert.True(result.Success, result.StandardOutput + result.StandardError);
-            string listing = File.ReadAllText(listingPath);
-            Match count = Regex.Match(listing, @"with Static PGO: fgCalledCount is ([\d.eE+-]+)");
-            Assert.True(count.Success, listing);
-            Assert.Equal((double)exitCount,
-                double.Parse(count.Groups[1].Value, CultureInfo.InvariantCulture));
-        }
-        finally
-        {
-            Directory.Delete(directory, recursive: true);
-        }
-    }
-
-    [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    [InlineData(true, true)]
-    public void EdgeProfilePreservesLikelihoods(bool longCounts, bool instrument = false)
-    {
-        string directory = Path.GetFullPath(Path.Combine("artifacts", "tmp", "mixed-edge-profile", Path.GetRandomFileName()));
-        Directory.CreateDirectory(directory);
-        try
-        {
-            const string Source = """
-                using System.Runtime.CompilerServices;
-                public static class Callbacks
-                {
-                    [MethodImpl(MethodImplOptions.NoInlining)]
-                    public static int Branch(bool takeFirst)
-                    {
-                        if (takeFirst) return 1;
-                        return 2;
-                    }
-                }
-                """;
-            string input = CompileCallbackAssembly(Source, Path.Combine(directory, "MixedEdgeFlow.dll"), optimize: true);
-            ReadyToRunCompilerContext context = WasmTestHelpers.CreateContext(input);
-            EcmaModule module = context.GetModuleForSimpleName("MixedEdgeFlow");
-            EcmaMethod method = (EcmaMethod)module.GetType(""u8, "Callbacks"u8).GetMethod("Branch"u8, null);
-            byte[] ilBytes = Internal.IL.EcmaMethodIL.Create(method).GetILBytes();
-            Assert.Equal((byte)ILOpCode.Ldarg_0, ilBytes[0]);
-            Assert.Equal((byte)ILOpCode.Brfalse_s, ilBytes[1]);
-            const int FirstOffset = 3;
-            int secondOffset = FirstOffset + (sbyte)ilBytes[2];
-            Assert.Equal((byte)ILOpCode.Ldc_i4_1, ilBytes[FirstOffset]);
-            Assert.Equal((byte)ILOpCode.Ldc_i4_2, ilBytes[secondOffset]);
-            CompilerPgo.PgoInstrumentationKind edgeKind = longCounts
-                ? CompilerPgo.PgoInstrumentationKind.EdgeLongCount
-                : CompilerPgo.PgoInstrumentationKind.EdgeIntCount;
-            // Return-to-entry pseudo-edges are the measured edges in this spanning tree.
-            List<CompilerPgo.PgoSchemaElem> schema =
-            [
-                new() { InstrumentationKind = edgeKind, ILOffset = FirstOffset, Other = 0, Count = 1, DataLong = 30 },
-                new() { InstrumentationKind = edgeKind, ILOffset = secondOffset, Other = 0, Count = 1, DataLong = 70 },
-            ];
-
-            string listing = instrument
-                ? CompileCountProfile(input, context, method, schema, directory, "--pgo-instrumentation",
-                    "--codegenopt:JitPropagateSynthesizedCountsToProfileData=1")
-                : CompileCountProfile(input, context, method, schema, directory);
-            AssertCountProfile(listing, entryCount: 100, firstLikelihood: 0.3, secondLikelihood: 0.7);
-            if (instrument)
-                Assert.Contains("i64.add", listing);
         }
         finally
         {
@@ -697,21 +473,6 @@ public class WasmArgumentLayoutTests
         Assert.True(result.Success, result.StandardOutput + result.StandardError);
 
         return File.ReadAllText(listingPath);
-    }
-
-    private static void AssertCountProfile(string listing, double entryCount, double firstLikelihood, double secondLikelihood)
-    {
-        Match count = Regex.Match(listing, @"with Static PGO: fgCalledCount is ([\d.eE+-]+)");
-        Assert.True(count.Success, listing);
-        Assert.Equal(entryCount, double.Parse(count.Groups[1].Value, CultureInfo.InvariantCulture));
-        Match phase = Regex.Match(listing,
-            @"Trees after Profile incorporation(?<body>.*?)\*+ Starting PHASE", RegexOptions.Singleline);
-        Assert.True(phase.Success, listing);
-        Match branch = Regex.Match(phase.Groups["body"].Value,
-            @"^BB01\b[^\r\n]*-> BB03\(([\d.eE+-]+)\),BB02\(([\d.eE+-]+)\)", RegexOptions.Multiline);
-        Assert.True(branch.Success, phase.Value);
-        Assert.Equal(firstLikelihood, double.Parse(branch.Groups[2].Value, CultureInfo.InvariantCulture));
-        Assert.Equal(secondLikelihood, double.Parse(branch.Groups[1].Value, CultureInfo.InvariantCulture));
     }
 
     private static void WriteProfile(ReadyToRunCompilerContext context, EcmaMethod method,

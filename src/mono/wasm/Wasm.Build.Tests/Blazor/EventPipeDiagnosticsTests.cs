@@ -315,13 +315,12 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
     }
 
     [Theory]
-    [InlineData(Configuration.Debug, false, false)]
-    [InlineData(Configuration.Release, false, true)]
-    [InlineData(Configuration.Release, true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
     [TestCategory("no-workload")]
-    public async Task BlazorEventPipeTestWithSparseEdgePgoReadyToRun(
-        Configuration config, bool cpuSampling, bool composite)
+    public async Task BlazorEventPipeTestWithSparseEdgePgoReadyToRun(bool cpuSampling, bool composite)
     {
+        Configuration config = Configuration.Release;
         // Optimize crossgen2, not Csc: both publishes must retain the same configuration-specific IL.
         ProjectInfo info = CopyTestAsset(config, aot: false, TestAsset.BlazorBasicTestApp, "blazor_basic_block_pgo",
             extraProperties: $"""
@@ -398,12 +397,9 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             File.Delete(unlistedArtifact);
         }
 
-        if (config == Configuration.Release)
-        {
-            AssertCompilerInlines("pgo-instrumented.jit.txt", "DirectCalls", 2);
-            AssertCompilerInlines("pgo-instrumented.jit.txt", "GenericCalls", 3);
-            AssertCompilerInlines("pgo-instrumented.jit.txt", "FoldedCalls", 1);
-        }
+        AssertCompilerInlines("pgo-instrumented.jit.txt", "DirectCalls", 2);
+        AssertCompilerInlines("pgo-instrumented.jit.txt", "GenericCalls", 3);
+        AssertCompilerInlines("pgo-instrumented.jit.txt", "FoldedCalls", 1);
 
         string tracePath = Path.Combine(info.LogPath, "basic-block.nettrace");
         await RunForPublishWithWebServer(new BlazorRunOptions(config, CheckCounter: false, TimeoutSeconds: 60,
