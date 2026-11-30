@@ -41,18 +41,13 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         _enablePerTestCleanup = true;
     }
 
-
-    [Fact]
-    [TestCategory("native"), TestCategory("mono")]
-    public Task BlazorEventPipeTestWithCpuSamplesAOT() => BlazorEventPipeTestWithCpuSamplesCore(Configuration.Release, aot: true, readyToRun: false);
-
     [Theory]
     [InlineData(Configuration.Debug, false)]
     [InlineData(Configuration.Release, false)]
     public Task BlazorEventPipeTestWithCpuSamples(Configuration config, bool aot)
         => BlazorEventPipeTestWithCpuSamplesCore(config, aot, readyToRun: false);
 
-    [ConditionalTheory(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
+    [Theory]
     [InlineData(Configuration.Debug)]
     [InlineData(Configuration.Release)]
     [TestCategory("no-workload")]
@@ -133,17 +128,17 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             : "The cpuprofile.nettrace should contain stack frames for the 'Counter.CpuSamplingTarget' method");
         if (readyToRun)
             Assert.True(reversePInvokeMethodFound, "The cpuprofile.nettrace should contain a Wasm virtual-IP stack frame for the R2R reverse P/Invoke entry samplepoint");
-        if (BuildTestBase.IsCoreClrRuntime && !readyToRun)
+        if (!readyToRun)
         {
             Assert.True(readyToRunMethodFound, "The cpuprofile.nettrace should contain rundown information for the ReadyToRun 'System.Buffer.Memmove' method");
         }
     }
 
-    [ConditionalTheory(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
+    [Theory]
     [InlineData(Configuration.Debug, false, true)]
     [InlineData(Configuration.Release, false, true)]
     [InlineData(Configuration.Release, false, false)]
-    [TestCategory("no-workload"), TestCategory("coreclr")]
+    [TestCategory("no-workload")]
     public async Task BlazorEventPipeTestWithInterpPgo(Configuration config, bool aot, bool instrumentInterpreter)
     {
         // Publishing without ReadyToRun isolates ordinary interpreter fallback from compiled bodies.
@@ -192,8 +187,8 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         ValidateInterpPgoTrace(info, config, "pgo.nettrace", "IncrementCount", instrumentInterpreter);
     }
 
-    [ConditionalFact(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
-    [TestCategory("no-workload"), TestCategory("coreclr")]
+    [Fact]
+    [TestCategory("no-workload")]
     public async Task BlazorPgoTraceSkipsIncompatibleMethodProfiles()
     {
         const Configuration Config = Configuration.Debug;
@@ -319,11 +314,11 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         Assert.True(skippedIncompatibleProfile, "The runtime did not report the incompatible profile.");
     }
 
-    [ConditionalTheory(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
+    [Theory]
     [InlineData(Configuration.Debug, false, false)]
     [InlineData(Configuration.Release, false, true)]
     [InlineData(Configuration.Release, true, false)]
-    [TestCategory("no-workload"), TestCategory("coreclr")]
+    [TestCategory("no-workload")]
     public async Task BlazorEventPipeTestWithSparseEdgePgoReadyToRun(
         Configuration config, bool cpuSampling, bool composite)
     {
@@ -472,8 +467,8 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             }));
     }
 
-    [ConditionalFact(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
-    [TestCategory("no-workload"), TestCategory("coreclr")]
+    [Fact]
+    [TestCategory("no-workload")]
     public async Task BlazorReadyToRunTypeProfileRoundtrip()
     {
         const Configuration Config = Configuration.Debug;
@@ -1169,12 +1164,12 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             """);
     }
 
-    [ConditionalTheory(typeof(BuildTestBase), nameof(IsCoreClrRuntime))]
+    [Theory]
     [InlineData("-p:PublishReadyToRun=false", "PublishReadyToRunPgoInstrumentation requires PublishReadyToRun=true")]
     [InlineData("-p:EnableDiagnostics=false", "PublishReadyToRunPgoInstrumentation requires EnableDiagnostics=true")]
     [InlineData("-p:WasmEnableThreads=true", "PublishReadyToRunPgoInstrumentation supports only single-threaded")]
     [InlineData("-p:PublishReadyToRunPgoInstrumentation=all", "PublishReadyToRunPgoInstrumentation must be true or false")]
-    [TestCategory("no-workload"), TestCategory("coreclr")]
+    [TestCategory("no-workload")]
     public void BlazorPgoRejectsUnsupportedConfiguration(string extraArgs, string expectedError)
     {
         ProjectInfo info = CopyTestAsset(Configuration.Debug, aot: false, TestAsset.BlazorBasicTestApp, "blazor_invalid_pgo",
