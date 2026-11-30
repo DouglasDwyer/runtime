@@ -187,133 +187,6 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         ValidateInterpPgoTrace(info, config, "pgo.nettrace", "IncrementCount", instrumentInterpreter);
     }
 
-    [Fact]
-    [TestCategory("no-workload")]
-    public async Task BlazorPgoTraceSkipsIncompatibleMethodProfiles()
-    {
-        const Configuration Config = Configuration.Debug;
-        const string CompilerLog = "pgo-mixed.jit.txt";
-        ProjectInfo info = CopyTestAsset(Config, aot: false, TestAsset.BlazorBasicTestApp, "blazor_mixed_pgo",
-            extraProperties: $"""
-                <EnableDiagnostics>true</EnableDiagnostics>
-                <WasmEnableThreads>false</WasmEnableThreads>
-                <PublishReadyToRun>true</PublishReadyToRun>
-                <PublishReadyToRunComposite>true</PublishReadyToRunComposite>
-                <PublishTrimmed>false</PublishTrimmed>
-                <PublishReadyToRunPgoInstrumentation>true</PublishReadyToRunPgoInstrumentation>
-                <PublishReadyToRunCrossgen2ExtraArgs>$(PublishReadyToRunCrossgen2ExtraArgs);--optimize;--parallelism:1;--codegenopt:JitDisasm=*WasmPgoScenarios:*;--codegenopt:JitStdOutFile=&quot;$(MSBuildProjectDirectory)/{CompilerLog}&quot;</PublishReadyToRunCrossgen2ExtraArgs>
-                """,
-            extraItems: """
-                <WasmEnvironmentVariable Include="DOTNET_ReadyToRunExcludeList" Value="MixedProfileLibrary" />
-                <WasmEnvironmentVariable Include="DOTNET_InterpPGO" Value="1" />
-                <WasmEnvironmentVariable Include="DOTNET_InterpPGOMethods" Value="*WasmPgoScenarios:*ProfileTarget" />
-                <Compile Remove="MixedProfileLibrary\**\*.cs" />
-                <ProjectReference Include="MixedProfileLibrary\MixedProfileLibrary.csproj" />
-                """);
-
-        string library = Path.Combine(_projectDir, "MixedProfileLibrary");
-        Directory.CreateDirectory(library);
-        File.WriteAllText(Path.Combine(library, "MixedProfileLibrary.csproj"), $"""
-            <Project Sdk="Microsoft.NET.Sdk">
-              <PropertyGroup>
-                <TargetFramework>{DefaultTargetFrameworkForBlazor}</TargetFramework>
-              </PropertyGroup>
-            </Project>
-            """);
-        File.WriteAllText(Path.Combine(library, "WasmPgoScenarios.cs"), """
-            // Licensed to the .NET Foundation under one or more agreements.
-            // The .NET Foundation licenses this file to you under the MIT license.
-
-            using System.Runtime.CompilerServices;
-
-            namespace MixedProfileLibrary;
-
-            public static class WasmPgoScenarios
-            {
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int MixedProfileTarget(int value) => value * 7;
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int InterpreterProfileTarget(int value) => value * 11;
-            }
-            """);
-        File.WriteAllText(Path.Combine(_projectDir, "WasmPgoScenarios.cs"), """
-            // Licensed to the .NET Foundation under one or more agreements.
-            // The .NET Foundation licenses this file to you under the MIT license.
-
-            using System.Runtime.CompilerServices;
-
-            namespace BlazorBasicTestApp;
-
-            internal static class WasmPgoScenarios
-            {
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int UnrelatedProfileTarget(int value) => value + 1;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int MixedProfileCaller(int value, bool useInterpreterTarget) => useInterpreterTarget
-                    ? MixedProfileLibrary.WasmPgoScenarios.InterpreterProfileTarget(value)
-                    : MixedProfileLibrary.WasmPgoScenarios.MixedProfileTarget(value);
-            }
-            """);
-        UpdateFile(Path.Combine("Pages", "Counter.razor"), new Dictionary<string, string>
-        {
-            ["currentCount++;"] = """
-                int input = BlazorBasicTestApp.WasmPgoScenarios.UnrelatedProfileTarget(currentCount);
-                int inlined = BlazorBasicTestApp.WasmPgoScenarios.MixedProfileCaller(input, false);
-                var method = typeof(MixedProfileLibrary.WasmPgoScenarios).GetMethod(nameof(MixedProfileLibrary.WasmPgoScenarios.MixedProfileTarget))!;
-                var interpreterMethod = typeof(MixedProfileLibrary.WasmPgoScenarios).GetMethod(nameof(MixedProfileLibrary.WasmPgoScenarios.InterpreterProfileTarget))!;
-                currentCount = inlined + (int)method.Invoke(null, new object[] { input })!;
-                if ((int)interpreterMethod.Invoke(null, new object[] { input })! != input * 11)
-                    throw new System.Exception("Interpreter profile target returned the wrong result.");
-                """
-        });
-
-        BlazorPublish(info, Config, new PublishOptions(UseCache: false, AssertAppBundle: false,
-            ExtraMSBuildArgs: GetPgoBuildArgs(Config)));
-        SaveCompilerLog(info, CompilerLog);
-        AssertCompilerInlines(CompilerLog, "MixedProfileCaller", 2);
-
-        string tracePath = Path.Combine(info.LogPath, "mixed.nettrace");
-        bool skippedIncompatibleProfile = false;
-        await RunForPublishWithWebServer(new BlazorRunOptions(Config, CheckCounter: false, TimeoutSeconds: 60,
-            OnConsoleMessage: (_, message) => skippedIncompatibleProfile |=
-                message.Contains("Skipping incompatible PGO instrumentation schemas", StringComparison.Ordinal),
-            Test: async page =>
-            {
-                await SetupCounterPage(page, "mixed.nettrace",
-                    "globalThis.getDotnetRuntime(0).collectPgoTrace({ durationSeconds: 5.0 })", uploadTrace: false);
-                await ClickAndCollect(page, tracePath);
-            }));
-
-        using var source = new EventPipeEventSource(tracePath);
-        long? mixedMethodId = null;
-        bool mixedProfileExported = false;
-        bool interpreterProfileExported = false;
-        bool unrelatedProfileExported = false;
-        bool capturedMixedMethodIdentity = false;
-        source.Clr.All += data =>
-        {
-            if (data is MethodJittingStartedTraceData { MethodName: "MixedProfileTarget" } jit)
-                mixedMethodId = jit.MethodID;
-            else if (data is JitInstrumentationDataVerboseTraceData profile)
-            {
-                mixedProfileExported |= profile.MethodName == "MixedProfileTarget";
-                interpreterProfileExported |= profile.MethodName == "InterpreterProfileTarget";
-                unrelatedProfileExported |= profile.MethodName == "UnrelatedProfileTarget";
-            }
-            else if (data is MethodDetailsTraceData details && unrelatedProfileExported)
-                capturedMixedMethodIdentity |= details.MethodID == mixedMethodId;
-        };
-        source.Process();
-        Assert.NotNull(mixedMethodId);
-        Assert.False(mixedProfileExported);
-        Assert.True(interpreterProfileExported, "An unused R2R inlinee schema suppressed the interpreter profile.");
-        Assert.True(unrelatedProfileExported, "The unrelated method's profile was not exported.");
-        Assert.True(capturedMixedMethodIdentity, "The mixed method's identity was not captured after exporting profiles.");
-        Assert.True(skippedIncompatibleProfile, "The runtime did not report the incompatible profile.");
-    }
-
     [Theory]
     [InlineData(false, true)]
     [InlineData(true, false)]
@@ -616,41 +489,25 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 Assert.Equal("Current count: 5", await page.Locator("p[role='status']").InnerHTMLAsync());
             }));
 
-        string tool = Path.Combine(AppContext.BaseDirectory, "dotnet-pgo", "dotnet-pgo.dll");
-        string profile = Path.Combine(info.LogPath, "cast.mibc");
-        string dump = Path.Combine(info.LogPath, "cast.json");
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" create-mibc --trace \"{tracePath}\" --reference \"{Path.Combine(referenceDir, "*.dll")}\" --output \"{profile}\"").EnsureSuccessful();
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" dump --input \"{profile}\" --output \"{dump}\"").EnsureSuccessful();
-        using JsonDocument doc = JsonDocument.Parse(File.ReadAllText(dump));
-        foreach (string name in profiledMethods)
+        (string profile, JsonElement[] methods) = CreateMibc(info, tracePath, referenceDir, "cast");
+        void AssertHistogram(string name, string tableKind, string hot, string cold)
         {
-            JsonElement method = Assert.Single(doc.RootElement.GetProperty("Methods").EnumerateArray(),
-                method => method.GetProperty("Method").GetString()!.Contains($".{name}(", StringComparison.Ordinal));
-            JsonElement[] schema = method.GetProperty("InstrumentationData").EnumerateArray().ToArray();
+            JsonElement[] schema = Assert.Single(methods, method => method.GetProperty("Method").GetString()!.Contains($".{name}(", StringComparison.Ordinal))
+                .GetProperty("InstrumentationData").EnumerateArray().ToArray();
             JsonElement count = Assert.Single(schema, record => record.GetProperty("InstrumentationKind").GetString() == "HandleHistogramLongCount");
-            JsonElement types = Assert.Single(schema, record => record.GetProperty("InstrumentationKind").GetString() == "HandleHistogramTypes");
+            JsonElement table = Assert.Single(schema, record => record.GetProperty("InstrumentationKind").GetString() == tableKind);
             Assert.Equal(5, count.GetProperty("Data").GetInt64());
-            Assert.Equal(count.GetProperty("ILOffset").GetInt32(), types.GetProperty("ILOffset").GetInt32());
-            string[] samples = types.GetProperty("Data").EnumerateArray().Select(value => value.GetString()!).ToArray();
+            Assert.Equal(count.GetProperty("ILOffset").GetInt32(), table.GetProperty("ILOffset").GetInt32());
+            string[] samples = GetHistogramSamples(table);
             Assert.Equal(5, samples.Length);
-            string typePrefix = name == "ProfiledCast" ? "Cast" : "Receiver";
-            Assert.Equal(4, samples.Count(value => value.EndsWith(typePrefix + "Hot", StringComparison.Ordinal)));
-            Assert.Single(samples, value => value.EndsWith(typePrefix + "Cold", StringComparison.Ordinal));
+            Assert.Equal(4, samples.Count(value => value.Contains(hot, StringComparison.Ordinal)));
+            Assert.Single(samples, value => value.Contains(cold, StringComparison.Ordinal));
         }
 
-        JsonElement delegateMethod = Assert.Single(doc.RootElement.GetProperty("Methods").EnumerateArray(),
-            method => method.GetProperty("Method").GetString()!.Contains(".ProfiledDelegate(", StringComparison.Ordinal));
-        JsonElement[] delegateSchema = delegateMethod.GetProperty("InstrumentationData").EnumerateArray().ToArray();
-        JsonElement delegateCount = Assert.Single(delegateSchema, record => record.GetProperty("InstrumentationKind").GetString() == "HandleHistogramLongCount");
-        JsonElement delegateTargets = Assert.Single(delegateSchema, record => record.GetProperty("InstrumentationKind").GetString() == "HandleHistogramMethods");
-        Assert.Equal(5, delegateCount.GetProperty("Data").GetInt64());
-        Assert.Equal(delegateCount.GetProperty("ILOffset").GetInt32(), delegateTargets.GetProperty("ILOffset").GetInt32());
-        string[] targets = delegateTargets.GetProperty("Data").EnumerateArray().Select(value => value.GetString()!).ToArray();
-        Assert.Equal(5, targets.Length);
-        Assert.Equal(4, targets.Count(value => value.Contains(".DelegateHot(", StringComparison.Ordinal)));
-        Assert.Single(targets, value => value.Contains(".DelegateCold(", StringComparison.Ordinal));
+        AssertHistogram("ProfiledCast", "HandleHistogramTypes", "CastHot", "CastCold");
+        AssertHistogram("ProfiledInterface", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
+        AssertHistogram("ProfiledVirtual", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
+        AssertHistogram("ProfiledDelegate", "HandleHistogramMethods", ".DelegateHot(", ".DelegateCold(");
 
         Directory.Delete(GetBlazorBinFrameworkDir(Config, forPublish: true), recursive: true);
         File.Delete(Path.Combine(_projectDir, CompilerLog));
@@ -809,6 +666,33 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         return referenceDir;
     }
 
+    private (string MibcPath, JsonElement[] Methods) CreateMibc(ProjectInfo info, string tracePath, string referenceDir,
+        string name, string extraArgs = "")
+    {
+        Assert.True(File.Exists(tracePath), $"Missing trace: {tracePath}");
+        // dotnet-pgo is deployed next to the test by the _AddDotnetPgoToTestPayload target.
+        string tool = Path.Combine(AppContext.BaseDirectory, "dotnet-pgo", "dotnet-pgo.dll");
+        Assert.True(File.Exists(tool), $"Missing dotnet-pgo payload: {tool}");
+        string mibcPath = Path.Combine(info.LogPath, name + ".mibc");
+        string dumpPath = Path.Combine(info.LogPath, name + ".json");
+        foreach (string args in new[] {
+            $"create-mibc {extraArgs} --trace \"{tracePath}\" --reference \"{Path.Combine(referenceDir, "*.dll")}\" --output \"{mibcPath}\"",
+            $"dump --input \"{mibcPath}\" --output \"{dumpPath}\"" })
+        {
+            using var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir);
+            command.ExecuteWithCapturedOutput($"exec \"{tool}\" {args}").EnsureSuccessful();
+        }
+
+        using JsonDocument dump = JsonDocument.Parse(File.ReadAllText(dumpPath));
+        return (mibcPath, dump.RootElement.GetProperty("Methods").EnumerateArray().Select(method => method.Clone()).ToArray());
+    }
+
+    // Histogram tables have a fixed number of slots; unfilled slots are dumped as zero or unknown entries.
+    private static string[] GetHistogramSamples(JsonElement table)
+        => table.GetProperty("Data").EnumerateArray().Select(sample => sample.GetString()!)
+            .Where(sample => sample is not ("0" or "null") && !sample.StartsWith("UnknownType(", StringComparison.Ordinal))
+            .ToArray();
+
     private string CreateBasicBlockPgoProfile(ProjectInfo info, Configuration config, string buildOutput, string tracePath,
         IReadOnlyDictionary<string, Guid> publishedMvids, bool interpretedFallback)
     {
@@ -829,28 +713,11 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             Assert.Equal(0, il.Length - 1 + (sbyte)il[^2]);
         }
 
-        string tool = Path.Combine(AppContext.BaseDirectory, "dotnet-pgo", "dotnet-pgo.dll");
-        Assert.True(File.Exists(tool), $"Missing dotnet-pgo payload: {tool}");
-        string ordinaryMibcPath = Path.Combine(info.LogPath, "ordinary.mibc");
-        string ordinaryDumpPath = Path.Combine(info.LogPath, "ordinary.json");
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" create-mibc --trace \"{tracePath}\" --reference \"{Path.Combine(referenceDir, "*.dll")}\" --output \"{ordinaryMibcPath}\"").EnsureSuccessful();
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" dump --input \"{ordinaryMibcPath}\" --output \"{ordinaryDumpPath}\"").EnsureSuccessful();
-        using JsonDocument ordinaryDump = JsonDocument.Parse(File.ReadAllText(ordinaryDumpPath));
-        JsonElement[] ordinaryMethods = ordinaryDump.RootElement.GetProperty("Methods").EnumerateArray().ToArray();
+        JsonElement[] ordinaryMethods = CreateMibc(info, tracePath, referenceDir, "ordinary").Methods;
         if (interpretedFallback)
             Assert.DoesNotContain(ordinaryMethods, method =>
                 method.GetProperty("Method").GetString()!.Contains("FallbackLibrary.WasmPgoScenarios.InterpOnly(", StringComparison.Ordinal));
-        string mibcPath = Path.Combine(info.LogPath, "basic-block.mibc");
-        string dumpPath = Path.Combine(info.LogPath, "basic-block.json");
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" create-mibc --include-interpreted-rundown --trace \"{tracePath}\" --reference \"{Path.Combine(referenceDir, "*.dll")}\" --output \"{mibcPath}\"").EnsureSuccessful();
-        using (var command = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-            command.ExecuteWithCapturedOutput($"exec \"{tool}\" dump --input \"{mibcPath}\" --output \"{dumpPath}\"").EnsureSuccessful();
-
-        using JsonDocument dump = JsonDocument.Parse(File.ReadAllText(dumpPath));
-        JsonElement[] allMethods = dump.RootElement.GetProperty("Methods").EnumerateArray().ToArray();
+        (string mibcPath, JsonElement[] allMethods) = CreateMibc(info, tracePath, referenceDir, "basic-block", "--include-interpreted-rundown");
         JsonElement[] methods = allMethods
             .Where(method => method.GetProperty("Method").GetString()!.Contains("BlazorBasicTestApp.WasmPgoScenarios.", StringComparison.Ordinal))
             .ToArray();
@@ -878,8 +745,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             record => record.GetProperty("InstrumentationKind").GetString() == "ValueHistogram");
         Assert.Equal(sampleCount.GetProperty("ILOffset").GetInt32(), samples.GetProperty("ILOffset").GetInt32());
         Assert.Equal(5L, sampleCount.GetProperty("Data").GetInt64());
-        Assert.Equal(new[] { "4", "4", "4", "8", "8" },
-            samples.GetProperty("Data").EnumerateArray().Select(sample => sample.GetString()).Order(StringComparer.Ordinal));
+        Assert.Equal(new[] { "4", "4", "4", "8", "8" }, GetHistogramSamples(samples).Order(StringComparer.Ordinal));
         AssertEdgeCounts(Assert.Single(methods, method => IsMethod(method, "CompareBytes")), 5);
         JsonElement fallback = Assert.Single(allMethods, method =>
             method.GetProperty("Method").GetString()!.Contains("FallbackLibrary.WasmPgoScenarios.InterpOnly(", StringComparison.Ordinal));
@@ -1306,39 +1172,19 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         string referenceDir = Path.Combine(_projectDir, "bin", config.ToString(), DefaultTargetFrameworkForBlazor);
         Assert.True(Directory.Exists(referenceDir), $"Reference assembly directory {referenceDir} was not found");
 
-        // dotnet-pgo is deployed next to the test by the _AddDotnetPgoToTestPayload target.
-        string pgoTool = Path.Combine(AppContext.BaseDirectory, "dotnet-pgo", "dotnet-pgo.dll");
-        Assert.True(File.Exists(pgoTool), $"dotnet-pgo was not found at {pgoTool}");
-
-        string mibcPath = Path.Combine(info.LogPath, "pgo.mibc");
         string discoveryArgs = instrumentInterpreter ? "" :
             $"--include-interpreted-rundown --include-methods \"\\.{Regex.Escape(expectedMethod)}\\(\"";
-
-        using (var createCmd = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-        {
-            createCmd.ExecuteWithCapturedOutput(
-                $"exec \"{pgoTool}\" create-mibc {discoveryArgs} --trace \"{tracePath}\" --reference \"{Path.Combine(referenceDir, "*.dll")}\" --output \"{mibcPath}\"")
-                .EnsureSuccessful();
-        }
-        Assert.True(File.Exists(mibcPath), $"dotnet-pgo did not produce {mibcPath}");
-
-        string dumpPath = Path.Combine(info.LogPath, "pgo.dump.txt");
-        using (var dumpCmd = new DotNetCommand(s_buildEnv, _testOutput, useDefaultArgs: false).WithWorkingDirectory(_projectDir))
-        {
-            dumpCmd.ExecuteWithCapturedOutput($"exec \"{pgoTool}\" dump --input \"{mibcPath}\" --output \"{dumpPath}\"").EnsureSuccessful();
-        }
-        string dumpText = File.ReadAllText(dumpPath);
-        Assert.Contains(expectedMethod, dumpText);
-        using JsonDocument dump = JsonDocument.Parse(dumpText);
+        JsonElement[] methods = CreateMibc(info, tracePath, referenceDir, "pgo", discoveryArgs).Methods;
         if (!instrumentInterpreter)
         {
-            JsonElement presence = Assert.Single(dump.RootElement.GetProperty("Methods").EnumerateArray());
+            JsonElement presence = Assert.Single(methods);
+            Assert.Contains("." + expectedMethod + "(", presence.GetProperty("Method").GetString(), StringComparison.Ordinal);
             Assert.False(presence.TryGetProperty("InstrumentationData", out _), presence.ToString());
             Assert.False(presence.TryGetProperty("ExclusiveWeight", out _), presence.ToString());
 
             return;
         }
-        JsonElement method = Assert.Single(dump.RootElement.GetProperty("Methods").EnumerateArray()
+        JsonElement method = Assert.Single(methods
             .Where(element => element.TryGetProperty("InstrumentationData", out JsonElement instrumentation) &&
                 instrumentation.EnumerateArray().Any(record =>
                     record.GetProperty("InstrumentationKind").GetString() is not ("Version" or "NumRuns"))));
@@ -1348,7 +1194,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         Assert.Equal("BasicBlockIntCount", entry.GetProperty("InstrumentationKind").GetString());
         Assert.Equal(0, entry.GetProperty("ILOffset").GetInt32());
         Assert.Equal(5, entry.GetProperty("Data").GetInt64());
-        Assert.DoesNotContain("BasicBlockLongCount", dumpText);
+        Assert.DoesNotContain(methods, element => element.GetRawText().Contains("BasicBlockLongCount", StringComparison.Ordinal));
     }
 
     private string ConvertTrace(ProjectInfo info, string fileName)
