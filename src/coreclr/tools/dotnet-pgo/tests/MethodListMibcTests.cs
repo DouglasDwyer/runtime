@@ -67,6 +67,14 @@ namespace DotNetPgo.Tests
             Assert.All(merged, element => Assert.Equal(PgoInstrumentationKind.EdgeLongCount, element.InstrumentationKind));
             Assert.Throws<InvalidOperationException>(() => Merge(firstEdges, interpreterBlocks));
 
+            TypeSystemEntityOrUnknown empty = new TypeSystemEntityOrUnknown(0), observedType = new TypeSystemEntityOrUnknown(0x800001);
+            PgoSchemaElem histogram = new PgoSchemaElem { InstrumentationKind = PgoInstrumentationKind.HandleHistogramTypes, Count = 3, DataObject = new[] { empty, observedType, empty } };
+            PgoSchemaElem[] partialHistogram = [Counter(PgoInstrumentationKind.HandleHistogramLongCount, 0, 1), histogram];
+            PgoSchemaElem compacted = Assert.Single(Merge(partialHistogram), element => element.InstrumentationKind == PgoInstrumentationKind.HandleHistogramTypes);
+            Assert.Equal(1, compacted.Count);
+            Assert.Equal(new[] { observedType }, (TypeSystemEntityOrUnknown[])compacted.DataObject);
+            Assert.Equal(3, ((Array)partialHistogram[1].DataObject).Length);
+
             static PgoSchemaElem[] Merge(params PgoSchemaElem[][] profiles)
             {
                 Type program = typeof(PgoFileType).Assembly.GetType("Microsoft.Diagnostics.Tools.Pgo.Program", throwOnError: true);

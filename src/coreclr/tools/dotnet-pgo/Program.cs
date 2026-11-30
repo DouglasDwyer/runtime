@@ -191,17 +191,11 @@ namespace Microsoft.Diagnostics.Tools.Pgo
         private static bool TryMergeInstrumentationData(List<PgoSchemaElem[]> profiles, out PgoSchemaElem[] merged)
         {
             merged = null;
-            if (profiles.Count <= 1)
-            {
-                merged = profiles.FirstOrDefault();
-                return true;
-            }
-
             // An allocation that never executed (such as an inlinee on a cold path) carries no evidence.
-            PgoSchemaElem[][] observed = profiles.Where(HasObservedCounts).ToArray();
+            PgoSchemaElem[][] observed = profiles.Count <= 1 ? profiles.ToArray() : profiles.Where(HasObservedCounts).ToArray();
             if (observed.Length <= 1)
             {
-                merged = observed.FirstOrDefault();
+                merged = RemoveEmptyHandleHistogramSlots(observed.FirstOrDefault());
                 return true;
             }
 
@@ -225,7 +219,31 @@ namespace Microsoft.Diagnostics.Tools.Pgo
                 return false;
             }
 
+            merged = RemoveEmptyHandleHistogramSlots(merged);
             return true;
+        }
+
+        // Handle histogram tables have a fixed number of slots, and unfilled slots hold a null handle. The JIT ignores
+        // null handles, but crossgen2 would compile them as unknown types that dilute the observed ones.
+        private static PgoSchemaElem[] RemoveEmptyHandleHistogramSlots(PgoSchemaElem[] schema)
+        {
+            static bool IsEmpty(TypeSystemEntityOrUnknown entry) => entry.IsUnknown && entry.AsUnknown == 0;
+
+            if (schema is null || !schema.Any(element => element.DataObject is TypeSystemEntityOrUnknown[] table && table.Any(IsEmpty)))
+                return schema;
+
+            PgoSchemaElem[] result = (PgoSchemaElem[])schema.Clone();
+            for (int i = 0; i < result.Length; i++)
+            {
+                if (result[i].DataObject is TypeSystemEntityOrUnknown[] table &&
+                    table.Where(entry => !IsEmpty(entry)).ToArray() is { Length: > 0 } filled)
+                {
+                    result[i].DataObject = filled;
+                    result[i].Count = filled.Length;
+                }
+            }
+
+            return result;
         }
 
         private static int Main(string[] args) =>
