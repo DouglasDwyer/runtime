@@ -38,13 +38,11 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
                         PgoInstrumentationKind.ValueHistogramLongCount or PgoInstrumentationKind.HandleHistogramLongCount => sizeof(long),
                     PgoInstrumentationKind.ValueHistogram => sizeof(int),
                     PgoInstrumentationKind.HandleHistogramTypes or PgoInstrumentationKind.HandleHistogramMethods => pointerSize,
-                    PgoInstrumentationKind.NumRuns or PgoInstrumentationKind.Version => 0,
                     _ => throw new NotSupportedException($"Unsupported R2R instrumentation kind: {record.InstrumentationKind}"),
                 };
-                if (record.Count < 0 || (size != 0 && record.Count == 0))
+                if (record.Count <= 0)
                     throw new InvalidOperationException($"Invalid R2R instrumentation count: {record.Count}");
-                if (size != 0)
-                    offset = checked((offset + size - 1) & -size);
+                offset = checked((offset + size - 1) & -size);
                 record.Offset = new IntPtr(offset);
                 offset = checked(offset + size * record.Count);
             }

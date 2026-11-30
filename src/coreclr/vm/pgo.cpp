@@ -32,31 +32,11 @@ static bool IsR2RHistogramTable(ICorJitInfo::PgoInstrumentationKind kind)
     return kind == Kind::ValueHistogram || kind == Kind::HandleHistogramTypes || kind == Kind::HandleHistogramMethods;
 }
 
-static void LayoutR2RPgoInstrumentationSchema(const ICorJitInfo::PgoInstrumentationSchema& previous,
-    ICorJitInfo::PgoInstrumentationSchema* item)
-{
-    size_t offset = previous.Offset + InstrumentationKindToSize(previous.InstrumentationKind) * previous.Count;
-    UINT alignment = InstrumentationKindToAlignment(item->InstrumentationKind);
-    item->Offset = alignment == 0 ? offset : AlignUp(offset, alignment);
-}
-#endif // FEATURE_R2R_PGO
-
-template<class Handler>
-static bool ReadLivePgoInstrumentationSchema(const BYTE* data, size_t schemaBytes, size_t initialOffset, Handler handler)
-{
-#ifdef FEATURE_R2R_PGO
-    ICorJitInfo::PgoInstrumentationSchema previous = {};
-    previous.Offset = initialOffset;
-    return ReadInstrumentationSchema(data, schemaBytes, [&](ICorJitInfo::PgoInstrumentationSchema item)
-    {
-        LayoutR2RPgoInstrumentationSchema(previous, &item);
-        previous = item;
-        return handler(item);
-    });
+// R2R code addresses 64-bit counters directly, including on wasm32.
+static const UINT PgoDataAlignment = 8;
 #else
-    return ReadInstrumentationSchemaWithLayout(data, schemaBytes, initialOffset, handler);
+static const UINT PgoDataAlignment = sizeof(size_t);
 #endif // FEATURE_R2R_PGO
-}
 
 // Data structure for holding pgo data
 // Need to be walkable at process shutdown without taking meaningful locks
@@ -277,13 +257,13 @@ void PgoManager::LogInstrumentationData()
                     return false;
 
                 StackSArray<ICorJitInfo::PgoInstrumentationSchema> schema;
-                if (!ReadLivePgoInstrumentationSchema(source->header.GetData(),
-                    source->header.countsOffset, source->header.countsOffset,
-                    [&schema](const ICorJitInfo::PgoInstrumentationSchema& item)
-                    {
-                        schema.Append(item);
-                        return true;
-                    }))
+                auto appendSchema = [&schema](const ICorJitInfo::PgoInstrumentationSchema& item)
+                {
+                    schema.Append(item);
+                    return true;
+                };
+                if (!ReadInstrumentationSchemaWithLayout(source->header.GetData(),
+                    source->header.countsOffset, source->header.countsOffset, appendSchema))
                     return false;
 
                 bool interpreterProfile = false;
@@ -409,9 +389,8 @@ void PgoManager::LogInstrumentationData()
                     return false;
 
                 SchemaWriterFunctor writer(interpreterSource);
-                if (!ReadLivePgoInstrumentationSchema(interpreterSource->header.GetData(),
-                    interpreterSource->header.countsOffset, interpreterSource->header.countsOffset,
-                    [&writer](const ICorJitInfo::PgoInstrumentationSchema& item) { return writer(item); }) ||
+                if (!ReadInstrumentationSchemaWithLayout(interpreterSource->header.GetData(),
+                    interpreterSource->header.countsOffset, interpreterSource->header.countsOffset, writer) ||
                     !writer.writer.Finish())
                     return false;
                 ETW::MethodLog::LogMethodInstrumentationData(primary->header.method,
@@ -643,7 +622,7 @@ void PgoManager::WritePgoData()
             return true;
         };
 
-        if (!ReadLivePgoInstrumentationSchema(pgoData->header.GetData(), pgoData->header.SchemaSizeMax(), pgoData->header.countsOffset, lambda))
+        if (!ReadInstrumentationSchemaWithLayout(pgoData->header.GetData(), pgoData->header.SchemaSizeMax(), pgoData->header.countsOffset, lambda))
         {
             return true;;
         }
@@ -768,11 +747,7 @@ void PgoManager::ReadPgoData()
                 break;
             }
 
-#ifdef FEATURE_R2R_PGO
-            LayoutR2RPgoInstrumentationSchema(lastSchema, &schema);
-#else
             LayoutPgoInstrumentationSchema(lastSchema, &schema);
-#endif
             schemaElements[i] = schema;
             COUNT_T entrySize = InstrumentationKindToSize(schema.InstrumentationKind);
             COUNT_T maxSize = entrySize * schema.Count + (COUNT_T)schema.Offset;
@@ -1081,11 +1056,6 @@ BYTE* PgoManager::allocPgoInstrumentationFromR2RSchema(Module* imageModule, Meth
                     item.Count != ICorJitInfo::HandleHistogram32::SIZE)
                     COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
                 break;
-            case ICorJitInfo::PgoInstrumentationKind::NumRuns:
-            case ICorJitInfo::PgoInstrumentationKind::Version:
-                if (item.Count < 0 || item.ILOffset != 0 || item.Other < 0)
-                    COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
-                break;
             default:
                 COMPlusThrowHR(COR_E_BADIMAGEFORMAT);
         }
@@ -1146,10 +1116,7 @@ HRESULT PgoManager::ComputeOffsetOfActualInstrumentationData(const ICorJitInfo::
         return E_NOTIMPL;
     }
 
-    UINT alignment = sizeof(size_t);
-#ifdef FEATURE_R2R_PGO
-    alignment = 8;
-#endif
+    UINT alignment = PgoDataAlignment;
     if (headerSize > UINT32_MAX - (alignment - 1))
         return E_OUTOFMEMORY;
     *offsetOfActualInstrumentationData = static_cast<UINT>(AlignUp(headerSize, alignment));
@@ -1201,11 +1168,7 @@ HRESULT PgoManager::allocPgoInstrumentationBySchemaInstance(MethodDesc* pMD,
         if (previousEnd.IsOverflow() || previousEnd.Value() > UINT32_MAX - 7)
             return E_OUTOFMEMORY;
 #endif
-#ifdef FEATURE_R2R_PGO
-        LayoutR2RPgoInstrumentationSchema(prevSchema, &pSchema[iSchema]);
-#else
         LayoutPgoInstrumentationSchema(prevSchema, &pSchema[iSchema]);
-#endif
         prevSchema = pSchema[iSchema];
     }
 
@@ -1291,7 +1254,7 @@ HRESULT PgoManager::allocPgoInstrumentationBySchemaInstance(MethodDesc* pMD,
                 matched++;
                 return true;
             };
-            bool exact = ReadLivePgoInstrumentationSchema(candidate->header.GetData(),
+            bool exact = ReadInstrumentationSchemaWithLayout(candidate->header.GetData(),
                 candidate->header.countsOffset, candidate->header.countsOffset, matches);
             if (exact && matched == countSchemaItems)
             {
@@ -1430,13 +1393,13 @@ HRESULT PgoManager::getPgoInstrumentationResultsFromText(MethodDesc* pMD, const 
     }
 
     StackSArray<ICorJitInfo::PgoInstrumentationSchema> schemaArray;
+    auto appendSchema = [&schemaArray](const ICorJitInfo::PgoInstrumentationSchema& item)
+    {
+        schemaArray.Append(item);
+        return true;
+    };
 
-    if (!ReadLivePgoInstrumentationSchema(found->GetData(), found->countsOffset, found->countsOffset,
-        [&schemaArray](const ICorJitInfo::PgoInstrumentationSchema& item)
-        {
-            schemaArray.Append(item);
-            return true;
-        }))
+    if (!ReadInstrumentationSchemaWithLayout(found->GetData(), found->countsOffset, found->countsOffset, appendSchema))
     {
         _ASSERTE(!"Unable to parse schema data");
         return E_NOTIMPL;
@@ -1733,33 +1696,22 @@ HRESULT PgoManager::getPgoInstrumentationResultsInstance(MethodDesc* pMD, BYTE**
     }
 
     StackSArray<ICorJitInfo::PgoInstrumentationSchema> schemaArray;
-    if (ReadLivePgoInstrumentationSchema(found->header.GetData(), found->header.countsOffset, 0,
-        [&schemaArray](const ICorJitInfo::PgoInstrumentationSchema& item)
-        {
-            schemaArray.Append(item);
-            return true;
-        }))
+    auto appendSchema = [&schemaArray](const ICorJitInfo::PgoInstrumentationSchema& item)
     {
-        size_t schemaDataSize = AlignUp(schemaArray.GetCount() * sizeof(ICorJitInfo::PgoInstrumentationSchema), sizeof(size_t));
-#ifdef FEATURE_R2R_PGO
-        schemaDataSize = AlignUp(schemaDataSize, 8);
-#endif
+        schemaArray.Append(item);
+        return true;
+    };
+    if (ReadInstrumentationSchemaWithLayout(found->header.GetData(), found->header.countsOffset, 0, appendSchema))
+    {
+        size_t schemaDataSize = AlignUp(schemaArray.GetCount() * sizeof(ICorJitInfo::PgoInstrumentationSchema), PgoDataAlignment);
         size_t instrumentationDataSize = 0;
-        if (schemaArray.GetCount() > 0)
+        for (COUNT_T i = 0; i < schemaArray.GetCount(); i++)
         {
-#ifdef FEATURE_R2R_PGO
-            for (COUNT_T i = 0; i < schemaArray.GetCount(); i++)
-            {
-                const ICorJitInfo::PgoInstrumentationSchema& item = schemaArray[i];
-                instrumentationDataSize = max(instrumentationDataSize,
-                    item.Offset + item.Count * InstrumentationKindToSize(item.InstrumentationKind));
-            }
-            instrumentationDataSize = AlignUp(instrumentationDataSize, 8);
-#else
-            auto lastSchema = schemaArray[schemaArray.GetCount() - 1];
-            instrumentationDataSize = AlignUp(lastSchema.Offset + lastSchema.Count * InstrumentationKindToSize(lastSchema.InstrumentationKind), sizeof(size_t));
-#endif
+            const ICorJitInfo::PgoInstrumentationSchema& item = schemaArray[i];
+            instrumentationDataSize = max(instrumentationDataSize,
+                item.Offset + item.Count * InstrumentationKindToSize(item.InstrumentationKind));
         }
+        instrumentationDataSize = AlignUp(instrumentationDataSize, PgoDataAlignment);
         *pAllocatedData = new BYTE[schemaDataSize + instrumentationDataSize];
         *ppSchema = (ICorJitInfo::PgoInstrumentationSchema*)*pAllocatedData;
         *pCountSchemaItems = schemaArray.GetCount();
