@@ -5,7 +5,6 @@ using System;
 using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Security.Cryptography;
 
 using Internal.JitInterface;
 using Internal.Pgo;
@@ -18,20 +17,13 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
     {
         public sealed class Entry
         {
-            internal Entry(byte[] data)
-            {
-                Data = data;
-                Key = Convert.ToHexString(data);
-                Name = Convert.ToHexString(SHA256.HashData(data));
-            }
+            internal Entry(byte[] data) => Data = data;
 
             internal readonly byte[] Data;
-            internal readonly string Key;
-            internal readonly string Name;
             internal int Index;
         }
 
-        private readonly Dictionary<string, Entry> _entries = new(StringComparer.Ordinal);
+        private readonly Dictionary<byte[], Entry> _entries = new(ByteArrayComparer.Instance);
         private readonly Dictionary<(MethodDesc Method, Entry Schema), PrecodeHelperImport> _imports = new();
         private Entry[] _orderedEntries;
 
@@ -76,17 +68,16 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
                 BinaryPrimitives.WriteInt32LittleEndian(output.Slice(16), checked((int)record.Offset));
             }
 
-            Entry entry = new(data);
             lock (_entries)
             {
                 Debug.Assert(_orderedEntries is null);
-                if (!_entries.TryGetValue(entry.Key, out Entry existing))
+                if (!_entries.TryGetValue(data, out Entry entry))
                 {
-                    _entries.Add(entry.Key, entry);
-                    return entry;
+                    entry = new Entry(data);
+                    _entries.Add(data, entry);
                 }
 
-                return existing;
+                return entry;
             }
         }
 
@@ -112,7 +103,7 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
                     return;
                 _orderedEntries = new Entry[_entries.Count];
                 _entries.Values.CopyTo(_orderedEntries, 0);
-                Array.Sort(_orderedEntries, (a, b) => StringComparer.Ordinal.Compare(a.Key, b.Key));
+                Array.Sort(_orderedEntries, (a, b) => a.Data.AsSpan().SequenceCompareTo(b.Data));
                 for (int i = 0; i < _orderedEntries.Length; i++)
                     _orderedEntries[i].Index = i;
             }

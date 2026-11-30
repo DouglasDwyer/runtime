@@ -48,7 +48,7 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
         {
             PgoInstrumentationDataSignature signature = (PgoInstrumentationDataSignature)other;
             int result = _method.CompareTo(signature._method, comparer);
-            return result != 0 ? result : StringComparer.Ordinal.Compare(_schema.Key, signature._schema.Key);
+            return result != 0 ? result : _schema.Data.AsSpan().SequenceCompareTo(signature._schema.Data);
         }
 
         public override void AppendMangledName(NameMangler nameMangler, Utf8StringBuilder sb)
@@ -57,7 +57,7 @@ namespace ILCompiler.DependencyAnalysis.ReadyToRun
             sb.Append("PgoInstrumentationData("u8);
             _method.AppendMangledName(nameMangler, sb);
             sb.Append(": "u8);
-            sb.Append(_schema.Name);
+            sb.Append(Convert.ToHexString(_schema.Data));
             sb.Append(")"u8);
         }
     }
