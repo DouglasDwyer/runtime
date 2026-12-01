@@ -130,6 +130,18 @@ For an A/A check, pass the same snapshot to both arguments. The command supports
 only the fixed fixture and explicit JIT paths for now. It does not infer a match
 between a published body and a SuperPMI context.
 
+For an experimental CI run, set `spmi_wasm_native_diff_pack_version` on the
+SuperPMI diffs pipeline to an exact Browser runtime/WebAssembly SDK/Crossgen2
+package version compatible with both checked Wasm JITs. Leaving it blank keeps
+the default jobs unchanged. The Windows x64 asm-diff job prepares the snapshots
+with `--publish_only` and checksum-pins V8 and Binaryen on the build agent. Only
+the extra Helix item receives that payload; it does not publish or download tools.
+The native comparison uses V8's loaded-library log to show recognized external
+call targets as DLL-relative offsets while preserving unmapped immediates. Look for the
+**Browser/Wasm -> V8 x64** section in the existing summary and `WasmNativeDiffs.zip`
+in the diffs artifact. Missing results are shown as incomplete, and code-size
+changes do not gate the pipeline.
+
 ## Collections
 
 SuperPMI requires a collection to enable replay. You can do a collection
