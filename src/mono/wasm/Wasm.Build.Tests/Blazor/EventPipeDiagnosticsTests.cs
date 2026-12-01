@@ -30,6 +30,7 @@ namespace Wasm.Build.Tests.Blazor;
 public class EventPipeDiagnosticsTests : BlazorWasmTestBase
 {
     private static readonly string uploadPattern = "^[a-zA-Z0-9_]+\\.nettrace$";
+    private const string DiagnosticsProjectReference = """<ProjectReference Include="../DiagnosticsScenarios/DiagnosticsScenarios.csproj" />""";
 
     // Generous enough for a slow CI machine, but far below the Helix work item budget so a stuck
     // collection is reported as a test failure instead of killing the whole work item.
@@ -49,7 +50,6 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
 
     [Theory]
     [InlineData(Configuration.Debug)]
-    [InlineData(Configuration.Release)]
     [TestCategory("no-workload")]
     public Task BlazorEventPipeTestWithCpuSamplesReadyToRun(Configuration config)
         => BlazorEventPipeTestWithCpuSamplesCore(config, aot: false, readyToRun: true);
@@ -64,17 +64,13 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 <PublishTrimmed>false</PublishTrimmed>
                 <WBTDevServer>true</WBTDevServer>
             ";
-        if (readyToRun)
-            extraProperties += "<AllowUnsafeBlocks>true</AllowUnsafeBlocks>";
-
         ProjectInfo info = CopyTestAsset(config, aot, TestAsset.BlazorBasicTestApp,
             readyToRun ? "blazor_cpu_samples_r2r" : "blazor_cpu_samples_interp",
             extraProperties: extraProperties,
-            extraItems: $"""<WasmEnvironmentVariable Include="DOTNET_EventPipeThreadSamplingRate" Value="{int.MaxValue}" />""");
+            extraItems: $"""<WasmEnvironmentVariable Include="DOTNET_EventPipeThreadSamplingRate" Value="{int.MaxValue}" />""" +
+                (readyToRun ? DiagnosticsProjectReference : ""));
 
-        UpdateCounterPage(useCpuSamplingTarget: true);
-        if (readyToRun)
-            AddCpuSamplingScenarios();
+        UpdateCounterPage(useCpuSamplingTarget: true, readyToRun: readyToRun);
 
         string extraBuildArgs = readyToRun
             ? $"{GetR2RBuildArgs(config)} -p:UsingBrowserRuntimeWorkload=false"
@@ -135,12 +131,11 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
     }
 
     [Theory]
-    [InlineData(Configuration.Debug, false)]
-    [InlineData(Configuration.Release, false)]
-    [TestCategory("no-workload")]
-    public async Task BlazorEventPipeTestWithInterpPgo(Configuration config, bool aot)
+    [InlineData(Configuration.Debug)]
+    [InlineData(Configuration.Release)]
+    public async Task BlazorEventPipeTestWithInterpPgo(Configuration config)
     {
-        // Publishing without ReadyToRun isolates ordinary interpreter fallback from compiled bodies.
+        // Disabling ReadyToRun isolates ordinary interpreter fallback from compiled bodies.
         // The SDK instrumentation property remains reserved for ReadyToRun producer publishes.
         string extraProperties = @"
                 <EnableDiagnostics>true</EnableDiagnostics>
@@ -148,20 +143,18 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 <WasmEnableThreads>false</WasmEnableThreads>
                 <PublishReadyToRun>false</PublishReadyToRun>
                 <PublishTrimmed>false</PublishTrimmed>
+                <WBTDevServer>true</WBTDevServer>
             ";
         string extraItems = """
             <WasmEnvironmentVariable Include="DOTNET_InterpPGO" Value="1" />
             <WasmEnvironmentVariable Include="DOTNET_InterpPGOMethods" Value="*Counter:IncrementCount" />
             """;
 
-        ProjectInfo info = CopyTestAsset(config, aot, TestAsset.BlazorBasicTestApp, "blazor_interp_pgo", extraProperties: extraProperties, extraItems: extraItems);
+        ProjectInfo info = CopyTestAsset(config, aot: false, TestAsset.BlazorBasicTestApp, "blazor_interp_pgo", extraProperties: extraProperties, extraItems: extraItems);
 
         UpdateCounterPage();
 
-        BlazorPublish(info, config, new PublishOptions(
-            UseCache: false,
-            AssertAppBundle: false,
-            ExtraMSBuildArgs: "-p:UsingBrowserRuntimeWorkload=false"));
+        BuildProject(info, config, new BuildOptions(AssertAppBundle: false));
 
         async Task CollectInterpPgoTest(IPage page)
         {
@@ -173,7 +166,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             Assert.Equal("Current count: 5", await page.Locator("p[role='status']").InnerHTMLAsync());
         }
 
-        await RunForPublishWithWebServer(new BlazorRunOptions(
+        await RunForBuildWithDotnetRun(new BlazorRunOptions(
             Configuration: config,
             Test: CollectInterpPgoTest,
             TimeoutSeconds: 60,
@@ -184,12 +177,13 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
     }
 
     [Theory]
-    [InlineData(false, true)]
-    [InlineData(true, false)]
+    [InlineData(true)]
+    [InlineData(false)]
     [TestCategory("no-workload")]
-    public async Task BlazorEventPipeTestWithSparseEdgePgoReadyToRun(bool cpuSampling, bool composite)
+    public async Task BlazorReadyToRunPgoRoundtrip(bool composite)
     {
         Configuration config = Configuration.Release;
+        bool cpuSampling = !composite;
         // Optimize crossgen2, not Csc: both publishes must retain the same configuration-specific IL.
         ProjectInfo info = CopyTestAsset(config, aot: false, TestAsset.BlazorBasicTestApp, "blazor_basic_block_pgo",
             extraProperties: $"""
@@ -201,16 +195,17 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 <PublishTrimmed>false</PublishTrimmed>
                 <PublishReadyToRunPgoInstrumentation Condition="'$(WasmBuildTestConsumePgo)' != 'true'">true</PublishReadyToRunPgoInstrumentation>
                 <PublishReadyToRunPgoInstrumentation Condition="'$(WasmBuildTestConsumePgo)' == 'true'">false</PublishReadyToRunPgoInstrumentation>
-                <WasmPerformanceInstrumentation Condition="'$(WasmBuildTestConsumePgo)' != 'true'">{(cpuSampling ? "all" : "")}</WasmPerformanceInstrumentation>
+                <WasmPerformanceInstrumentation>{(cpuSampling ? "all" : "")}</WasmPerformanceInstrumentation>
                 <_WasmBuildTestCompilerLogPath>$([System.IO.Path]::Combine('$(MSBuildProjectDirectory)', '$(WasmBuildTestCompilerLog)'))</_WasmBuildTestCompilerLogPath>
                 <PublishReadyToRunCrossgen2ExtraArgs>$(PublishReadyToRunCrossgen2ExtraArgs);--optimize;--parallelism:1;--codegenopt:JitDisasm=*WasmPgoScenarios:*;--codegenopt:JitStdOutFile=&quot;$(_WasmBuildTestCompilerLogPath)&quot;</PublishReadyToRunCrossgen2ExtraArgs>
                 """,
-            extraItems: """
+            extraItems: DiagnosticsProjectReference + """
                 <PublishReadyToRunPgoFiles Include="$(WasmBuildTestReadyToRunProfile)" Condition="'$(WasmBuildTestReadyToRunProfile)' != ''" />
                 <WasmEnvironmentVariable Include="DOTNET_EventPipeThreadSamplingRate" Value="2147483647" />
                 """);
 
-        AddBasicBlockPgoScenarios();
+        ReplaceFile(Path.Combine("Pages", "Counter.razor"),
+            Path.Combine(_projectDir, "..", "DiagnosticsScenarios", "PgoCounter.razor"));
         string buildArgs = GetPgoBuildArgs(config);
         (_, string buildOutput) = BlazorPublish(info, config, new PublishOptions(
             UseCache: false, AssertAppBundle: false,
@@ -233,6 +228,9 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         AssertCompilerInlines("pgo-instrumented.jit.txt", "DirectCalls", 2);
         AssertCompilerInlines("pgo-instrumented.jit.txt", "GenericCalls", 3);
         AssertCompilerInlines("pgo-instrumented.jit.txt", "FoldedCalls", 1);
+        foreach (string method in new[] { "ProfiledCast", "ProfiledInterface", "ProfiledVirtual" })
+            Assert.Contains("CORINFO_HELP_CLASSPROFILE64", GetCompilerMethodListing("pgo-instrumented.jit.txt", method));
+        Assert.Contains("CORINFO_HELP_DELEGATEPROFILE64", GetCompilerMethodListing("pgo-instrumented.jit.txt", "ProfiledDelegate"));
 
         string tracePath = Path.Combine(info.LogPath, "basic-block.nettrace");
         await RunForPublishWithWebServer(new BlazorRunOptions(config, CheckCounter: false, TimeoutSeconds: 60,
@@ -245,25 +243,19 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 await SetupCounterPage(page, "basic-block.nettrace",
                     "globalThis.getDotnetRuntime(0).collectPgoTrace({ durationSeconds: 5.0 })", uploadTrace: false);
                 await ClickAndCollect(page, tracePath);
+                Assert.Equal("Iterations: 5", await page.Locator("#iterations").InnerTextAsync());
                 Assert.Equal("Current count: 159", await page.Locator("p[role='status']").InnerHTMLAsync());
+                if (cpuSampling)
+                {
+                    await SetupTraceCollection(page, "pgo-producer-cpu.nettrace",
+                        "globalThis.getDotnetRuntime(0).collectCpuSamples({ durationSeconds: 5.0 })", uploadTrace: false);
+                    await ClickAndCollect(page, Path.Combine(info.LogPath, "pgo-producer-cpu.nettrace"));
+                }
             }));
 
-        string mibcPath = CreateBasicBlockPgoProfile(info, config, buildOutput, tracePath, producerMvids);
+        string mibcPath = CreatePgoProfile(info, config, buildOutput, tracePath, producerMvids);
         if (cpuSampling)
-        {
-            string cpuTrace = Path.Combine(info.LogPath, "basic-block-cpu.nettrace");
-            await RunForPublishWithWebServer(new BlazorRunOptions(config, CheckCounter: false, TimeoutSeconds: 60,
-                Test: async page =>
-                {
-                    await SetupCounterPage(page, "basic-block-cpu.nettrace",
-                        "globalThis.getDotnetRuntime(0).collectCpuSamples({ durationSeconds: 5.0 })", uploadTrace: false);
-                    await ClickAndCollect(page, cpuTrace);
-                }));
-            using var source = TraceLog.OpenOrConvert(ConvertTrace(info, "basic-block-cpu.nettrace"));
-            Assert.Contains(source.CallStacks, stack =>
-                stack.CodeAddress.FullMethodName.StartsWith("BlazorBasicTestApp.WasmPgoScenarios.CpuSamplingTarget(", StringComparison.Ordinal) &&
-                (stack.CodeAddress.Address & 0x80000000UL) != 0);
-        }
+            AssertReadyToRunCpuSamples(info, "pgo-producer-cpu.nettrace");
 
         // Fingerprinted producer assets must not mask an incremental consumer publish.
         Directory.Delete(GetBlazorBinFrameworkDir(config, forPublish: true), recursive: true);
@@ -283,171 +275,45 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         AssertCompilerInlines("pgo-consumed.jit.txt", "GenericCalls", 3, withPgo: 3);
         AssertCompilerInlines("pgo-consumed.jit.txt", "DirectCalls", 2, withPgo: 2);
         AssertCompilerInlines("pgo-consumed.jit.txt", "FoldedCalls", 1, withPgo: 1);
+        AssertConsumedTypeProfiles("pgo-consumed.jit.txt");
         await RunForPublishWithWebServer(new BlazorRunOptions(config, CheckCounter: false, TimeoutSeconds: 60,
             Test: async page =>
             {
-                await page.Locator("text=Counter").ClickAsync();
-                for (int i = 0; i < 5; i++)
-                    await page.Locator("text=\"Click me\"").ClickAsync();
+                if (cpuSampling)
+                {
+                    await SetupCounterPage(page, "pgo-cpu.nettrace",
+                        "globalThis.getDotnetRuntime(0).collectCpuSamples({ durationSeconds: 5.0 })", uploadTrace: false);
+                    await ClickAndCollect(page, Path.Combine(info.LogPath, "pgo-cpu.nettrace"), clickCount: 6);
+                }
+                else
+                {
+                    await page.Locator("text=Counter").ClickAsync();
+                    for (int i = 0; i < 6; i++)
+                        await page.Locator("text=\"Click me\"").ClickAsync();
+                }
+                Assert.Equal("Iterations: 6", await page.Locator("#iterations").InnerTextAsync());
                 Assert.Equal("Current count: 159", await page.Locator("p[role='status']").InnerHTMLAsync());
                 await page.EvaluateAsync("console.log('WASM EXIT 0')");
             }));
+        if (cpuSampling)
+            AssertReadyToRunCpuSamples(info, "pgo-cpu.nettrace");
     }
 
-    [Fact]
-    [TestCategory("no-workload")]
-    public async Task BlazorReadyToRunTypeProfileRoundtrip()
+    private void AssertReadyToRunCpuSamples(ProjectInfo info, string traceFile)
     {
-        const Configuration Config = Configuration.Debug;
-        const string CompilerLog = "cast-profile.jit.txt";
-        ProjectInfo info = CopyTestAsset(Config, aot: false, TestAsset.BlazorBasicTestApp, "blazor_cast_pgo",
-            extraProperties: $"""
-                <EnableDiagnostics>true</EnableDiagnostics>
-                <WasmEnableThreads>false</WasmEnableThreads>
-                <PublishReadyToRun>true</PublishReadyToRun>
-                <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
-                <PublishTrimmed>false</PublishTrimmed>
-                <PublishReadyToRunPgoInstrumentation Condition="'$(WasmBuildTestCastProfile)' == ''">true</PublishReadyToRunPgoInstrumentation>
-                <PublishReadyToRunCrossgen2ExtraArgs>$(PublishReadyToRunCrossgen2ExtraArgs);--optimize;--parallelism:1;--codegenopt:JitDisasm=*WasmPgoScenarios:Profiled*;--codegenopt:JitStdOutFile=&quot;$(MSBuildProjectDirectory)/{CompilerLog}&quot;</PublishReadyToRunCrossgen2ExtraArgs>
-                """,
-            extraItems: """
-                <PublishReadyToRunPgoFiles Include="$(WasmBuildTestCastProfile)" Condition="'$(WasmBuildTestCastProfile)' != ''" />
-                """);
+        using var source = TraceLog.OpenOrConvert(ConvertTrace(info, traceFile));
+        foreach (string method in new[] { "WasmPgoScenarios.CpuSamplingTarget", "CpuSamplingScenarios.ReversePInvokeTarget" })
+            Assert.Contains(source.CallStacks, stack =>
+                stack.CodeAddress.FullMethodName.StartsWith($"BlazorBasicTestApp.{method}(", StringComparison.Ordinal) &&
+                (stack.CodeAddress.Address & 0x80000000UL) != 0);
+    }
+    private static void AssertTypeHistograms(JsonElement[] methods)
+    {
+        AssertHistogram("ProfiledCast", "HandleHistogramTypes", "CastHot", "CastCold");
+        AssertHistogram("ProfiledInterface", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
+        AssertHistogram("ProfiledVirtual", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
+        AssertHistogram("ProfiledDelegate", "HandleHistogramMethods", ".DelegateHot(", ".DelegateCold(");
 
-        File.WriteAllText(Path.Combine(_projectDir, "WasmPgoScenarios.cs"), """
-            // Licensed to the .NET Foundation under one or more agreements.
-            // The .NET Foundation licenses this file to you under the MIT license.
-
-            using System;
-            using System.Runtime.CompilerServices;
-
-            namespace BlazorBasicTestApp;
-
-            internal static class WasmPgoScenarios
-            {
-                private interface ITarget { }
-                private sealed class CastHot : ITarget { }
-                private sealed class CastCold : ITarget { }
-
-                private interface IReceiver { int Run(); }
-                private abstract class Receiver : IReceiver { public abstract int Run(); }
-                private sealed class ReceiverHot : Receiver
-                {
-                    [MethodImpl(MethodImplOptions.NoInlining)]
-                    public override int Run() => 10;
-                }
-                private sealed class ReceiverCold : Receiver
-                {
-                    [MethodImpl(MethodImplOptions.NoInlining)]
-                    public override int Run() => 20;
-                }
-
-                private sealed class DelegateReceiver
-                {
-                    private readonly int _offset;
-                    public int Calls { get; private set; }
-
-                    public DelegateReceiver(int offset) => _offset = offset;
-
-                    [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                    public int DelegateHot(int value)
-                    {
-                        Calls++;
-                        return _offset + value + 731;
-                    }
-
-                    public int DelegateCold(int value)
-                    {
-                        Calls++;
-                        return _offset - value;
-                    }
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static ITarget? ProfiledCast(object? input) => input as ITarget;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static int ProfiledInterface(IReceiver input) => input.Run() + 1;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static int ProfiledVirtual(Receiver input) => input.Run() + 1;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static int ProfiledDelegate(Func<int, int> target, int value) => target(value) ^ 1;
-
-                private static int StaticDelegateTarget(int value) => 2 * value;
-
-                public static void CheckTypes(int iteration)
-                {
-                    bool hot = iteration < 4;
-                    Receiver receiver = hot ? new ReceiverHot() : new ReceiverCold();
-                    int expected = hot ? 11 : 21;
-                    if (ProfiledInterface(receiver) != expected || ProfiledVirtual(receiver) != expected)
-                        throw new Exception("Dispatch returned the wrong result.");
-
-                    var target = new DelegateReceiver(200);
-                    Func<int, int> callback = hot ? target.DelegateHot : target.DelegateCold;
-                    if (ProfiledDelegate(callback, iteration) != ((hot ? 931 + iteration : 200 - iteration) ^ 1))
-                        throw new Exception("Delegate dispatch returned the wrong result.");
-
-                    if (iteration >= 5)
-                    {
-                        if (ProfiledCast(null) is not null || ProfiledCast(new object()) is not null)
-                            throw new Exception("Cast did not preserve the null or miss path.");
-
-                        var multicastHot = new DelegateReceiver(200);
-                        var multicastCold = new DelegateReceiver(200);
-                        Func<int, int> multicast = multicastHot.DelegateHot;
-                        multicast += multicastCold.DelegateCold;
-                        if (ProfiledDelegate(multicast, iteration) != ((200 - iteration) ^ 1) ||
-                            multicastHot.Calls != 1 || multicastCold.Calls != 1 ||
-                            ProfiledDelegate(StaticDelegateTarget, iteration) != (2 * iteration ^ 1))
-                            throw new Exception("Delegate dispatch did not preserve the multicast or static fallback.");
-
-                        try
-                        {
-                            ProfiledDelegate(null!, iteration);
-                            throw new Exception("A null delegate did not throw.");
-                        }
-                        catch (NullReferenceException)
-                        {
-                        }
-                    }
-                    else
-                    {
-                        object input = hot ? new CastHot() : new CastCold();
-                        if (!ReferenceEquals(input, ProfiledCast(input)))
-                            throw new Exception("Cast did not return the input object.");
-                    }
-                }
-            }
-            """);
-        UpdateFile(Path.Combine("Pages", "Counter.razor"), new Dictionary<string, string>
-        {
-            ["currentCount++;"] = "BlazorBasicTestApp.WasmPgoScenarios.CheckTypes(currentCount++);",
-        });
-
-        string[] profiledMethods = ["ProfiledCast", "ProfiledInterface", "ProfiledVirtual"];
-        string buildArgs = GetPgoBuildArgs(Config);
-        (_, string buildOutput) = BlazorPublish(info, Config, new PublishOptions(UseCache: false, AssertAppBundle: false,
-            ExtraMSBuildArgs: buildArgs));
-        SaveCompilerLog(info, CompilerLog);
-        foreach (string method in profiledMethods)
-            Assert.Contains("CORINFO_HELP_CLASSPROFILE64", GetCompilerMethodListing(CompilerLog, method));
-        Assert.Contains("CORINFO_HELP_DELEGATEPROFILE64", GetCompilerMethodListing(CompilerLog, "ProfiledDelegate"));
-        string referenceDir = CopyPgoReferences(info, Config, buildOutput, GetPublishedModuleMvids(Config), "cast-references");
-
-        string tracePath = Path.Combine(info.LogPath, "cast.nettrace");
-        await RunForPublishWithWebServer(new BlazorRunOptions(Config, CheckCounter: false, TimeoutSeconds: 60,
-            Test: async page =>
-            {
-                await SetupCounterPage(page, "cast.nettrace",
-                    "globalThis.getDotnetRuntime(0).collectPgoTrace({ durationSeconds: 5.0 })", uploadTrace: false);
-                await ClickAndCollect(page, tracePath);
-                Assert.Equal("Current count: 5", await page.Locator("p[role='status']").InnerHTMLAsync());
-            }));
-
-        (string profile, JsonElement[] methods) = CreateMibc(info, tracePath, referenceDir, "cast");
         void AssertHistogram(string name, string tableKind, string hot, string cold)
         {
             JsonElement[] schema = Assert.Single(methods, method => method.GetProperty("Method").GetString()!.Contains($".{name}(", StringComparison.Ordinal))
@@ -462,45 +328,30 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             Assert.Single(samples, value => value.Contains(cold, StringComparison.Ordinal));
         }
 
-        AssertHistogram("ProfiledCast", "HandleHistogramTypes", "CastHot", "CastCold");
-        AssertHistogram("ProfiledInterface", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
-        AssertHistogram("ProfiledVirtual", "HandleHistogramTypes", "ReceiverHot", "ReceiverCold");
-        AssertHistogram("ProfiledDelegate", "HandleHistogramMethods", ".DelegateHot(", ".DelegateCold(");
+    }
 
-        Directory.Delete(GetBlazorBinFrameworkDir(Config, forPublish: true), recursive: true);
-        File.Delete(Path.Combine(_projectDir, CompilerLog));
-        BlazorPublish(info, Config, new PublishOptions(UseCache: false, AssertAppBundle: false, Label: "consume-cast-profile",
-            ExtraMSBuildArgs: $"{buildArgs} -p:WasmBuildTestCastProfile=\"{profile}\""));
-        File.Copy(Path.Combine(_projectDir, CompilerLog), Path.Combine(info.LogPath, "cast-consumed.jit.txt"));
-        string listing = GetCompilerMethodListing(CompilerLog, "ProfiledCast");
+    private void AssertConsumedTypeProfiles(string compilerLog)
+    {
+        string listing = GetCompilerMethodListing(compilerLog, "ProfiledCast");
         Assert.Contains("; ReadyToRun compilation", listing);
         Assert.DoesNotContain("CORINFO_HELP_CLASSPROFILE64", listing);
         Assert.Matches(@"(?m)^\s+i32\.eq\s*$", listing);
         Assert.Contains("CORINFO_HELP_ISINSTANCEOFANY", listing);
-        foreach (string name in profiledMethods.Skip(1))
+        foreach (string name in new[] { "ProfiledInterface", "ProfiledVirtual" })
         {
-            string dispatch = GetCompilerMethodListing(CompilerLog, name);
+            string dispatch = GetCompilerMethodListing(compilerLog, name);
             Assert.Contains("; ReadyToRun compilation", dispatch);
             Assert.DoesNotContain("CORINFO_HELP_CLASSPROFILE64", dispatch);
             Assert.Matches(@"(?m)^\s+i32\.(eq|ne)\s*$", dispatch);
             Assert.Matches(@"\b(?:deferred\.call|call(?:_indirect)?)\b[^\r\n]*ReceiverHot:Run", dispatch);
             Assert.Contains(name == "ProfiledInterface" ? "CORINFO_HELP_VIRTUAL_FUNC_PTR" : "+Receiver:Run", dispatch);
         }
-        string delegateDispatch = GetCompilerMethodListing(CompilerLog, "ProfiledDelegate");
+        string delegateDispatch = GetCompilerMethodListing(compilerLog, "ProfiledDelegate");
         Assert.Contains("; ReadyToRun compilation", delegateDispatch);
         Assert.DoesNotContain("CORINFO_HELP_DELEGATEPROFILE64", delegateDispatch);
         Assert.Matches(@"(?m)^\s+i32\.(eq|ne)\s*$", delegateDispatch);
         Assert.Matches(@"(?m)\bi32\.const 731[ \t]*\r?$", delegateDispatch);
         Assert.Contains("call_indirect", delegateDispatch);
-        await RunForPublishWithWebServer(new BlazorRunOptions(Config, CheckCounter: false, TimeoutSeconds: 60,
-            Test: async page =>
-            {
-                await page.Locator("text=Counter").ClickAsync();
-                for (int i = 0; i < 6; i++)
-                    await page.Locator("text=\"Click me\"").ClickAsync();
-                Assert.Equal("Current count: 6", await page.Locator("p[role='status']").InnerHTMLAsync());
-                await page.EvaluateAsync("console.log('WASM EXIT 0')");
-            }));
     }
 
     private string GetPgoBuildArgs(Configuration appConfiguration)
@@ -620,6 +471,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         }
         Assert.True(File.Exists(Path.Combine(referenceDir, "System.Private.CoreLib.dll")));
         Assert.True(File.Exists(Path.Combine(referenceDir, "BlazorBasicTestApp.dll")));
+        Assert.True(File.Exists(Path.Combine(referenceDir, "DiagnosticsScenarios.dll")));
 
         return referenceDir;
     }
@@ -651,14 +503,14 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             .Where(sample => sample is not ("0" or "null") && !sample.StartsWith("UnknownType(", StringComparison.Ordinal))
             .ToArray();
 
-    private string CreateBasicBlockPgoProfile(ProjectInfo info, Configuration config, string buildOutput, string tracePath,
+    private string CreatePgoProfile(ProjectInfo info, Configuration config, string buildOutput, string tracePath,
         IReadOnlyDictionary<string, Guid> publishedMvids)
     {
         Assert.True(File.Exists(tracePath), $"Missing trace: {tracePath}");
         string referenceDir = CopyPgoReferences(info, config, buildOutput, publishedMvids, "basic-block-references");
         if (config == Configuration.Release)
         {
-            using var stream = File.OpenRead(Path.Combine(referenceDir, "BlazorBasicTestApp.dll"));
+            using var stream = File.OpenRead(Path.Combine(referenceDir, "DiagnosticsScenarios.dll"));
             using var reader = new PEReader(stream);
             MetadataReader metadata = reader.GetMetadataReader();
             MethodDefinitionHandle handle = Assert.Single(metadata.MethodDefinitions,
@@ -672,6 +524,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         }
 
         (string mibcPath, JsonElement[] allMethods) = CreateMibc(info, tracePath, referenceDir, "basic-block");
+        AssertTypeHistograms(allMethods);
         JsonElement[] methods = allMethods
             .Where(method => method.GetProperty("Method").GetString()!.Contains("BlazorBasicTestApp.WasmPgoScenarios.", StringComparison.Ordinal))
             .ToArray();
@@ -739,253 +592,6 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
                 Assert.Contains(counters, counter => counter.GetProperty("Data").GetInt64() == iterations);
             }
         }
-    }
-
-    private void AddBasicBlockPgoScenarios()
-    {
-        UpdateFile(Path.Combine("Pages", "Counter.razor"), new Dictionary<string, string>
-        {
-            ["currentCount++;"] = """
-                currentCount = BlazorBasicTestApp.WasmPgoScenarios.RunOnce();
-                BlazorBasicTestApp.WasmPgoScenarios.CpuSamplingTarget(currentCount);
-                """
-        });
-        File.WriteAllText(Path.Combine(_projectDir, "WasmPgoScenarios.cs"), """
-            // Licensed to the .NET Foundation under one or more agreements.
-            // The .NET Foundation licenses this file to you under the MIT license.
-
-            using System;
-            using System.Runtime.CompilerServices;
-            using System.Runtime.InteropServices;
-
-            namespace BlazorBasicTestApp;
-
-            public static class WasmPgoScenarios
-            {
-                private static bool s_ran;
-                private static int s_result;
-                private static int s_backedgeRemaining = 7;
-
-                public static int RunOnce()
-                {
-                    if (s_ran)
-                        return s_result;
-                    s_ran = true;
-                    int result = DirectCalls();
-                    var helper = typeof(WasmPgoScenarios).GetMethod(nameof(Helper))!;
-                    for (int i = 0; i < 5; i++)
-                        result += (int)helper.Invoke(null, new object[] { i })!;
-                    result += EntryAndBackedge(0) + EntryAndBackedge(7) + GenericCalls();
-                    IlZeroBackedge();
-                    if (s_backedgeRemaining != 0)
-                        throw new Exception("The IL-zero backedge did not complete");
-                    if (FoldedCalls() != 8)
-                        throw new Exception("Constant-folded inlinee returned an unexpected result");
-                    int switchResult = 0;
-                    for (int i = 0; i < 10; i++)
-                        switchResult += SwitchEdges(i % 5);
-                    if (switchResult != 24 || ExceptionEdges(false) + ExceptionEdges(true) != 18)
-                        throw new Exception("Switch or exception profiling changed execution");
-                    sbyte[] left = new sbyte[8];
-                    sbyte[] right = new sbyte[8];
-                    right[7] = 1;
-                    for (int i = 0; i < 5; i++)
-                    {
-                        int length = i < 3 ? 4 : 8;
-                        if (CompareBytes(left, right, length) != (length == 4))
-                            throw new Exception("Value profiling changed the comparison");
-                    }
-                    IntrinsicPgoCalls.ValidateCalls();
-                    IntrinsicPgoCalls.DeferredFillCalls();
-                    if (result != 159)
-                        throw new Exception($"Unexpected PGO scenario result: {result}");
-                    s_result = result;
-
-                    return result;
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int DirectCalls()
-                {
-                    int result = 0;
-                    for (int i = 0; i < 10; i++)
-                        result += Helper(i);
-
-                    return result;
-                }
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int Helper(int value) => NestedInlinee(value) + 1;
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int NestedInlinee(int value) => value * 2;
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int GenericEntries<T>(T value) => value is not null ? 1 : 0;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int GenericCalls()
-                {
-                    int result = 0;
-                    for (int i = 0; i < 3; i++)
-                        result += GenericEntries<string>("value");
-                    for (int i = 0; i < 4; i++)
-                        result += GenericEntries<object>("value");
-                    for (int i = 0; i < 6; i++)
-                        result += GenericEntries<int>(i);
-
-                    return result;
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int FoldedCalls() => ConstantInlinee(7);
-
-                [MethodImpl(MethodImplOptions.AggressiveInlining)]
-                public static int ConstantInlinee(int value) => value + 1;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int EntryAndBackedge(int iterations)
-                {
-                    int result = 0;
-                    for (int i = 0; i < iterations; i++)
-                        result += i;
-
-                    return result;
-                }
-
-                public static int NeverCalled(int value) => value + 1;
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static bool CompareBytes(sbyte[] left, sbyte[] right, int length) =>
-                    ((ReadOnlySpan<sbyte>)left.AsSpan(0, length)).SequenceEqual(right.AsSpan(0, length));
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int SwitchEdges(int value)
-                {
-                    switch (value)
-                    {
-                        case 0:
-                            return 1;
-                        case 1:
-                        case 2:
-                            return 2;
-                        case 3:
-                            return 3;
-                        default:
-                            return 4;
-                    }
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int ExceptionEdges(bool fail)
-                {
-                    try
-                    {
-                        if (fail)
-                            throw new InvalidOperationException();
-                        return 7;
-                    }
-                    catch (InvalidOperationException)
-                    {
-                        return 11;
-                    }
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static void IlZeroBackedge()
-                {
-                Repeat:
-                    s_backedgeRemaining--;
-                    if (s_backedgeRemaining > 0)
-                        goto Repeat;
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static int CpuSamplingTarget(int value)
-                {
-                    for (int i = 0; i < 100_000; i++)
-                        value = unchecked(value * 31 + i);
-
-                    return value;
-                }
-            }
-
-            public static class IntrinsicPgoCalls
-            {
-                public enum DeferredFillValue : int { First = 11, Last = 29 }
-                public struct IntrinsicElement { public object? Reference; }
-                public struct ExceptionalElement { public object? Reference; }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static void ValidateCalls()
-                {
-                    var values = new IntrinsicElement[1];
-                    ref IntrinsicElement first = ref MemoryMarshal.GetArrayDataReference(values);
-                    first.Reference = values;
-                    if (!ReferenceEquals(values[0].Reference, values))
-                        throw new Exception("Expanded intrinsic returned an unexpected reference");
-                    if (!RuntimeHelpers.IsReferenceOrContainsReferences<IntrinsicElement>())
-                        throw new Exception("Constant-folded intrinsic did not detect a reference field");
-                    try
-                    {
-                        BodyThrow();
-                        throw new Exception("The intrinsic body did not throw");
-                    }
-                    catch (NullReferenceException)
-                    {
-                    }
-                    try
-                    {
-                        FailedArgument();
-                        throw new Exception("Argument evaluation did not throw");
-                    }
-                    catch (InvalidOperationException)
-                    {
-                    }
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static void DeferredFillCalls()
-                {
-                    Span<DeferredFillValue> values = stackalloc DeferredFillValue[1];
-                    values.Fill(DeferredFillValue.First);
-                    values.Fill(DeferredFillValue.Last);
-                    if (values[0] != DeferredFillValue.Last)
-                        throw new Exception("Deferred Fill produced an unexpected value");
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static ref ExceptionalElement BodyThrow()
-                    => ref MemoryMarshal.GetArrayDataReference<ExceptionalElement>(null!);
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                public static ref ExceptionalElement FailedArgument()
-                    => ref MemoryMarshal.GetArrayDataReference(ThrowArrayArgument());
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static ExceptionalElement[] ThrowArrayArgument()
-                    => throw new InvalidOperationException();
-            }
-            """);
-    }
-
-    [Theory]
-    [InlineData("-p:EnableDiagnostics=false", "PublishReadyToRunPgoInstrumentation requires EnableDiagnostics=true")]
-    [InlineData("-p:WasmEnableThreads=true", "PublishReadyToRunPgoInstrumentation supports only single-threaded")]
-    [TestCategory("no-workload")]
-    public void BlazorPgoRejectsUnsupportedConfiguration(string extraArgs, string expectedError)
-    {
-        ProjectInfo info = CopyTestAsset(Configuration.Debug, aot: false, TestAsset.BlazorBasicTestApp, "blazor_invalid_pgo",
-            extraProperties: """
-                <EnableDiagnostics>true</EnableDiagnostics>
-                <WasmEnableThreads>false</WasmEnableThreads>
-                <PublishReadyToRun>true</PublishReadyToRun>
-                <PublishReadyToRunPgoInstrumentation>true</PublishReadyToRunPgoInstrumentation>
-                """);
-        string args = $"{GetPgoBuildArgs(Configuration.Debug)} {extraArgs}";
-        (_, string output) = BlazorPublish(info, Configuration.Debug,
-            new PublishOptions(ExpectSuccess: false, AssertAppBundle: false, ExtraMSBuildArgs: args));
-        Assert.Contains(expectedError, output);
     }
 
     [Fact]
@@ -1195,139 +801,18 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         return dictionary;
     }
 
-    private void UpdateCounterPage(bool useCpuSamplingTarget = false)
+    private void UpdateCounterPage(bool useCpuSamplingTarget = false, bool readyToRun = false)
     {
-        var replacements = new Dictionary<string, string> {
-                {
-                    @"currentCount++;",
-                    """
-                    for(int i = 0; i < 100; i++)
-                    {
-                        var sb = new System.Text.StringBuilder();
-                        sb.Append("Incrementing count: ");
-                        sb.Append(i);
-                        sb.Append(" ");
-                        sb.Append(DateTime.Now.ToString("O"));
-                        if( i % 50 == 0)
-                        {
-                            Console.WriteLine(sb.ToString());
-                        }
-                    }
-                    ${increment}
-                    """.Replace("${increment}", useCpuSamplingTarget ? "currentCount = CpuSamplingTarget(currentCount);" : "currentCount++;")
-                }
-            };
-
+        string counterPath = Path.Combine("Pages", "Counter.razor");
+        ReplaceFile(counterPath, Path.Combine(_projectDir, "..", "DiagnosticsScenarios", "Counter.razor"));
         if (useCpuSamplingTarget)
-        {
-            replacements.Add(
-                @"private async Task IncrementCount()",
-                """
-                [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-                private static int CpuSamplingTarget(int value)
-                {
-                    for (int i = 0; i < 100_000; i++)
-                    {
-                        value = unchecked((value * 31) + i);
-                    }
-                    return value;
-                }
-
-                private async Task IncrementCount()
-                """);
-        }
-
-        UpdateFile(Path.Combine("Pages", "Counter.razor"), replacements);
-    }
-
-    private void AddCpuSamplingScenarios()
-    {
-        UpdateFile(Path.Combine("Pages", "Counter.razor"), new Dictionary<string, string>
-        {
-            ["for (int i = 0; i < 100_000; i++)"] = """
-                BlazorBasicTestApp.CpuSamplingScenarios.Run(value);
-                for (int i = 0; i < 100_000; i++)
-                """
-        });
-        File.WriteAllText(Path.Combine(_projectDir, "CpuSamplingScenarios.cs"), """
-            using System;
-            using System.Runtime.CompilerServices;
-            using System.Runtime.InteropServices;
-
-            namespace BlazorBasicTestApp;
-
-            public static unsafe class CpuSamplingScenarios
+            UpdateFile(counterPath, new Dictionary<string, string>
             {
-                private struct References
-                {
-                    public object First, Second, Third, Fourth;
-                }
-
-                private sealed class Holder
-                {
-                    public References Value;
-                }
-
-                public static void Run(int value)
-                {
-                    var marker = new object();
-                    var source = new Holder { Value = new References { First = marker, Second = marker, Third = marker, Fourth = marker } };
-                    var destination = new Holder();
-                    if (!ReferenceEquals(CopyReferences(destination, source, value != 0), marker) ||
-                        !ReferenceEquals(destination.Value.Second, marker) ||
-                        !ReferenceEquals(destination.Value.Third, marker))
-                        throw new Exception("NoGC reference copy failed");
-
-                    if (FinallyAndFilter() != 11)
-                        throw new Exception("Nested finally/filter failed");
-
-                    delegate* unmanaged<int, int> callback = &ReversePInvokeTarget;
-                    if (callback(value) != unchecked(value + 1))
-                        throw new Exception("Reverse P/Invoke callback failed");
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static object CopyReferences(Holder destination, Holder source, bool first)
-                {
-                    destination.Value = source.Value;
-                    if (first)
-                        return destination.Value.First;
-                    return destination.Value.Fourth;
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static int FinallyAndFilter()
-                {
-                    int state = 0;
-                    try
-                    {
-                        try
-                        {
-                            throw new InvalidOperationException();
-                        }
-                        finally
-                        {
-                            state++;
-                        }
-                    }
-                    catch (InvalidOperationException exception) when (Filter(exception, ref state))
-                    {
-                        return state;
-                    }
-                }
-
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static bool Filter(Exception exception, ref int state)
-                {
-                    state += 10;
-                    return exception is InvalidOperationException;
-                }
-
-                [UnmanagedCallersOnly]
-                [MethodImpl(MethodImplOptions.NoInlining)]
-                private static int ReversePInvokeTarget(int value) => unchecked(value + 1);
-            }
-            """);
+                ["currentCount++;"] = "currentCount = CpuSamplingTarget(currentCount);",
+                ["for (int i = 0; i < 100_000; i++)"] = readyToRun
+                    ? "BlazorBasicTestApp.CpuSamplingScenarios.Run(value); for (int i = 0; i < 100_000; i++)"
+                    : "for (int i = 0; i < 100_000; i++)"
+            });
     }
 
     private async Task SetupCounterPage(IPage page, string fileName, string traceCommand, bool uploadTrace = true)
@@ -1340,6 +825,11 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         var txt = await page.Locator("p[role='status']").InnerHTMLAsync();
         Assert.Equal("Current count: 0", txt);
 
+        await SetupTraceCollection(page, fileName, traceCommand, uploadTrace);
+    }
+
+    private static async Task SetupTraceCollection(IPage page, string fileName, string traceCommand, bool uploadTrace)
+    {
         var up = """
         globalThis.collectAndUpload = async () => {
             console.log(`Tracing ${filename} started ${new Date().toISOString()}`);
@@ -1382,7 +872,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
         await page.EvaluateAsync(up);
     }
 
-    private async Task ClickAndCollect(IPage page, string? downloadPath = null)
+    private async Task ClickAndCollect(IPage page, string? downloadPath = null, int clickCount = 5)
     {
         // A runtime trap never rejects donePromise: the runtime catches it, reports it as a console
         // error and exits non-zero, leaving the promise unsettled forever.
@@ -1413,7 +903,7 @@ public class EventPipeDiagnosticsTests : BlazorWasmTestBase
             _testOutput.WriteLine($"Installed script: {DateTime.Now.ToString("O")}");
 
             // Click the button a few times while tracing is running
-            for (int i = 0; i < 5; i++)
+            for (int i = 0; i < clickCount; i++)
             {
                 await page.Locator("text=\"Click me\"").ClickAsync();
                 await Task.Delay(10);

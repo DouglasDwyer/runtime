@@ -582,6 +582,25 @@ namespace Wasm.Build.Tests
             Assert.Contains("--pgo-instrumentation", GetCrossgen2ExtraCommandLineArgs(binlog));
         }
 
+        [Theory]
+        [InlineData("-p:EnableDiagnostics=false", "PublishReadyToRunPgoInstrumentation requires EnableDiagnostics=true")]
+        [InlineData("-p:WasmEnableThreads=true", "PublishReadyToRunPgoInstrumentation supports only single-threaded")]
+        [TestCategory("no-workload")]
+        public void PgoRejectsUnsupportedConfiguration(string extraArgs, string expectedError)
+        {
+            ProjectInfo info = CopyTestAsset(Configuration.Debug, aot: false, TestAsset.BlazorBasicTestApp, "blazor_invalid_pgo",
+                extraProperties: """
+                    <EnableDiagnostics>true</EnableDiagnostics>
+                    <WasmEnableThreads>false</WasmEnableThreads>
+                    <PublishReadyToRun>true</PublishReadyToRun>
+                    <PublishReadyToRunPgoInstrumentation>true</PublishReadyToRunPgoInstrumentation>
+                    """);
+            string args = $"{GetR2RBuildArgs(Configuration.Debug)} -p:UsingBrowserRuntimeWorkload=false {extraArgs}";
+            (_, string output) = BlazorPublish(info, Configuration.Debug,
+                new PublishOptions(ExpectSuccess: false, AssertAppBundle: false, ExtraMSBuildArgs: args));
+            Assert.Contains(expectedError, output);
+        }
+
         // Total table bytes across the canonical per-app R2R outputs. The base SDK names them .dll while the
         // wasm-aware task shim names them .wasm. Measuring the fingerprinted publish directory would count
         // files retained from earlier incremental publishes.
