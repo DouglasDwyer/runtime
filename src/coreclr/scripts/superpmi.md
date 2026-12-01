@@ -89,6 +89,47 @@ As for the "replay" case, the set of collections used defaults to the set availa
 in Azure, or can be specified using the `mch_files` argument. In either case, the
 `-filter` argument can restrict the set used.
 
+## Browser ReadyToRun native diffs (experimental)
+
+`wasm-native-diffs` runs a fixed CoreCLR Browser console fixture through BrowserHost
+in the V8 shell. It compares Crossgen2's Wasm and the x64 disassembly that V8 emits
+for the same ReadyToRun method, running Liftoff and TurboFan separately. It does not
+consume `.mch` files, replace `asmdiffs`, or measure Chrome performance.
+
+On Windows x64, supply a compatible .NET 12 SDK, matching Browser runtime/WebAssembly
+SDK/Crossgen2 pack versions, two compatible cross-target JIT paths, a pinned d8
+**executable** with the disassembler enabled (not the jsvu `.cmd` shim), and an
+Emscripten/Binaryen `wasm-dis` executable. Use `NUGET_PACKAGES` if the packs are in
+a non-default NuGet cache. For a known change, use the same JIT on both sides and
+disable inlining on the candidate:
+
+```powershell
+python .\src\coreclr\scripts\superpmi.py wasm-native-diffs `
+  -dotnet_path $dotnet -runtime_pack_version $packVersion `
+  -v8_path $d8 -wasm_dis_path $wasmDis `
+  -base_jit_path $jit -diff_jit_path $jit -diff_jit_option JitNoInline=1
+```
+
+The command prints the output directory under `-spmi_location`,
+`SUPERPMI_CACHE_DIRECTORY`, or `artifacts\spmi`, in that order. It writes a Markdown
+summary, versioned `result.json`, per-stage text diffs, raw and normalized dumps,
+and `commands.json` with the exact subprocess arguments, working directories, and
+overridden environment variables. Differences do not fail the command. A missing
+or ambiguous capture is an error, not an unchanged result.
+
+Rerun the comparison without publishing by passing the previous output's `base`
+and `diff` directories (each containing a `publish.json` snapshot):
+
+```powershell
+python .\src\coreclr\scripts\superpmi.py wasm-native-diffs `
+  -v8_path $d8 -wasm_dis_path $wasmDis `
+  -base_publish $base -diff_publish $diff
+```
+
+For an A/A check, pass the same snapshot to both arguments. The command supports
+only the fixed fixture and explicit JIT paths for now. It does not infer a match
+between a published body and a SuperPMI context.
+
 ## Collections
 
 SuperPMI requires a collection to enable replay. You can do a collection

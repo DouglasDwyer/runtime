@@ -42,6 +42,7 @@ import urllib.request
 import zipfile
 
 from coreclr_arguments import *
+import superpmi_wasm_native_diffs
 from jitutil import TempDir, ChangeDir, remove_prefix, is_zero_length_file, is_nonzero_length_file, \
     make_safe_filename, find_file, download_one_url, download_files, report_azure_error, \
     require_azure_storage_libraries, authenticate_using_azure, \
@@ -381,6 +382,8 @@ asm_diff_parser.add_argument("-metrics", action="append", help="Metrics option t
 asm_diff_parser.add_argument("--diff_with_release", action="store_true", help="Specify if this is asmdiff using release binaries.")
 asm_diff_parser.add_argument("--git_diff", action="store_true", help="Produce a '.diff' file from 'base' and 'diff' folders if there were any differences.")
 asm_diff_parser.add_argument("-full_ir_checks", action="store_true", help="Run the phase IR checks in the base JIT as well. By default they are only run in the diff JIT, since the base JIT is already validated.")
+
+superpmi_wasm_native_diffs.add_arguments(subparsers.add_parser("wasm-native-diffs", help="Compare Browser ReadyToRun Wasm and V8 native code."))
 
 # subparser for throughput
 throughput_parser = subparsers.add_parser("tpdiff", description=throughput_description, parents=[target_parser, superpmi_common_parser, replay_common_parser, base_diff_parser])
@@ -5992,6 +5995,9 @@ def main(args):
         return 1
 
     # Parse the arguments.
+
+    if args.mode == "wasm-native-diffs":
+        return superpmi_wasm_native_diffs.compare(args)
 
     coreclr_args = setup_args(args)
 
