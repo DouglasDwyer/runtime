@@ -1,0 +1,63 @@
+name: publish-wasm-threads-packs
+
+on:
+  push:
+    branches: [wasm-threads-packs]
+
+permissions:
+  contents: write
+
+jobs:
+  pack:
+    name: packs (${{ matrix.flavor }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      matrix:
+        include:
+          - flavor: single-threaded
+            build_args: ""
+          - flavor: multithreaded
+            build_args: /p:WasmEnableThreads=true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Free disk space
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+      - name: Build runtime, libraries and packs
+        run: ./build.sh -os browser -c Release -subset clr+libs+packs.product ${{ matrix.build_args }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packs-${{ matrix.flavor }}
+          path: |
+            artifacts/packages/Release/Shipping/*.nupkg
+            !artifacts/packages/Release/Shipping/*.symbols.nupkg
+          if-no-files-found: error
+
+  release:
+    needs: pack
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dl
+      - name: Create the pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir feed
+          cp dl/packs-multithreaded/*.nupkg feed/
+          cp dl/packs-single-threaded/Microsoft.NETCore.App.Runtime.browser-wasm.*.nupkg feed/
+          ls -la feed
+          cat > notes.md <<'NOTES'
+          Unofficial pre-release packages built from this fork (commit ${{ github.sha }}): browser-wasm CoreCLR with and without threads. Not produced or supported by Microsoft.
+
+          Download every `.nupkg` into one folder and use it as a local NuGet source:
+
+              dotnet nuget add source /path/to/folder --name wasm-threads-local
+
+          Then build an app with `-p:WasmEnableThreads=true -p:UseMonoRuntime=false -p:RuntimeFlavor=CoreCLR` for the `browser-wasm` runtime identifier. The threaded runtime pack is `Microsoft.NETCore.App.Runtime.multithread.browser-wasm`.
+          NOTES
+          gh release create "wasm-threads-preview-${GITHUB_RUN_NUMBER}" feed/*.nupkg --prerelease --target "${{ github.sha }}" --title "wasm-threads preview ${GITHUB_RUN_NUMBER}" --notes-file notes.md
