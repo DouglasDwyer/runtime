@@ -8,8 +8,16 @@ import { browserVirtualAppBase, sizeOfPtr } from "../per-module";
 
 const hasInstantiateStreaming = typeof WebAssembly !== "undefined" && typeof WebAssembly.instantiateStreaming === "function";
 const loadedAssemblies: Map<string, { ptr: number, length: number }> = new Map();
-// Self-installing wrapper version; keep in sync with WebcilConstants.WASM_WRAPPER_VERSION_SELF_INSTALLING.
-const webcilWrapperVersion = 2;
+const webcilWrapperVersionSelfInstalling = 2;
+const webcilWrapperVersionSharedMemory = 3;
+
+function shareR2RModuleWithThreads(module: WebAssembly.Module, payloadPtr: number, payloadSize: number, tableBase: number, tableSize: number, virtualPath: string) {
+    const moduleState = _ems_.Module as any;
+    if (moduleState.dotnetR2RSealed) {
+        throw new Error(`ReadyToRun image '${virtualPath}' was loaded after threads were started. With threads, all ReadyToRun images have to be loaded before the runtime starts.`);
+    }
+    (moduleState.dotnetR2RModules ??= []).push({ module, payloadPtr, payloadSize, tableBase, tableSize, virtualPath });
+}
 
 export function registerPdbBytes(bytes: Uint8Array, virtualPath: string, shortName: string) {
     const sp = _ems_.stackSave();
@@ -61,17 +69,19 @@ export async function instantiateWebcilModule(webcilPromise: Promise<Response>, 
     let payloadPtr = 0;
     try {
         payloadPtr = allocWebcilPayload(payloadSize);
-        const imports: WebAssembly.Imports = { webcil: buildWebcilImports(memory, payloadPtr, tableEntries) };
+        const webcilImports = buildWebcilImports(memory, payloadPtr, tableEntries);
+        const imports: WebAssembly.Imports = { webcil: webcilImports.imports };
         let instance: WebAssembly.Instance;
+        let module: WebAssembly.Module;
         const contentType = res.headers && res.headers.get ? res.headers.get("Content-Type") : undefined;
         const streamingOk = hasInstantiateStreaming && typeof globalThis.Response === "function" && res instanceof globalThis.Response && contentType === "application/wasm";
         if (streamingOk) {
-            instance = (await WebAssembly.instantiateStreaming(res, imports)).instance;
+            ({ instance, module } = await WebAssembly.instantiateStreaming(res, imports));
         } else {
             const data = await res.arrayBuffer();
-            instance = (await WebAssembly.instantiate(data, imports)).instance;
+            ({ instance, module } = await WebAssembly.instantiate(data, imports));
         }
-        finishWebcilInstance(instance, payloadPtr, payloadSize, tableEntries, virtualPath);
+        finishWebcilInstance(instance, module, payloadPtr, payloadSize, tableEntries, webcilImports.tableBase, virtualPath);
     } catch (err) {
         // Instantiation failed after the payload buffer was allocated; free it to avoid leaking
         // unmanaged memory. (A grown R2R table cannot be shrunk back, but a failed R2R instantiate is fatal.)
@@ -114,11 +124,12 @@ function allocWebcilPayload(payloadSize: number): number {
 // (src/tasks/Microsoft.NET.WebAssembly.Webcil/WebcilWasmWrapper.cs). Keep in sync with the corerun host
 // (src/coreclr/hosts/corerun/wasm/libCorerun.js, BrowserHost_ExternalAssemblyProbe). The browser
 // loader receives payloadSize/tableSize from boot config rather than parsing the wrapper.
-function buildWebcilImports(memory: WebAssembly.Memory, payloadPtr: number, tableSize: number): Record<string, WebAssembly.ImportValue> {
+function buildWebcilImports(memory: WebAssembly.Memory, payloadPtr: number, tableSize: number): { imports: Record<string, WebAssembly.ImportValue>, tableBase: number } {
     const webcilImports: Record<string, WebAssembly.ImportValue> = {
         memory,
         __memory_base: new WebAssembly.Global({ value: "i32", mutable: false }, payloadPtr),
     };
+    let tableBase = 0;
     if (tableSize > 0) {
         const stackPointer = _ems_.wasmExports?.__stack_pointer;
         const rtlRestoreContextTag = _ems_.wasmExports?.__coreclr_wasm_rtlrestorecontext_tag;
@@ -133,6 +144,7 @@ function buildWebcilImports(memory: WebAssembly.Memory, payloadPtr: number, tabl
             throw new Error("__async_continuation was not preserved by the linker or optimizer");
         }
         const tableStartIndex = _ems_.wasmTable.length;
+        tableBase = tableStartIndex;
         _ems_.wasmTable.grow(tableSize);
         webcilImports.__stack_pointer = stackPointer;
         webcilImports.__coreclr_wasm_rtlrestorecontext_tag = rtlRestoreContextTag as unknown as WebAssembly.ImportValue;
@@ -140,16 +152,24 @@ function buildWebcilImports(memory: WebAssembly.Memory, payloadPtr: number, tabl
         webcilImports.__indirect_function_table = _ems_.wasmTable;
         webcilImports.__table_base = new WebAssembly.Global({ value: "i32", mutable: false }, tableStartIndex);
     }
-    return webcilImports;
+    return { imports: webcilImports, tableBase };
 }
 
 // Records the table base for R2R images and registers the loaded image for
 // BrowserHost_ExternalAssemblyProbe. The engine has already installed the payload (and table slice)
 // from the module's active segments during instantiation.
-function finishWebcilInstance(instance: WebAssembly.Instance, payloadPtr: number, payloadSize: number, tableSize: number, virtualPath: string): void {
+function finishWebcilInstance(instance: WebAssembly.Instance, module: WebAssembly.Module, payloadPtr: number, payloadSize: number, tableSize: number, tableBase: number, virtualPath: string): void {
     const webcilVersion = (instance.exports.webcilVersion as WebAssembly.Global).value;
-    if (webcilVersion !== webcilWrapperVersion) {
-        throw new Error(`Webcil asset '${virtualPath}' has unsupported Webcil wrapper version ${webcilVersion}; expected ${webcilWrapperVersion}.`);
+    if (webcilVersion !== webcilWrapperVersionSelfInstalling && webcilVersion !== webcilWrapperVersionSharedMemory) {
+        throw new Error(`Webcil asset '${virtualPath}' has unsupported Webcil wrapper version ${webcilVersion}; expected ${webcilWrapperVersionSelfInstalling} or ${webcilWrapperVersionSharedMemory}.`);
+    }
+
+    if (webcilVersion === webcilWrapperVersionSharedMemory) {
+        const installWebcilPayload = instance.exports.installWebcilPayload as ((ptr: number, size: number) => void) | undefined;
+        if (typeof installWebcilPayload !== "function") {
+            throw new Error(`Webcil asset '${virtualPath}' does not export installWebcilPayload.`);
+        }
+        installWebcilPayload(payloadPtr, payloadSize);
     }
 
     if (tableSize > 0) {
@@ -164,6 +184,9 @@ function finishWebcilInstance(instance: WebAssembly.Instance, payloadPtr: number
     const name = virtualPath.startsWith(browserVirtualAppBase)
         ? virtualPath.substring(browserVirtualAppBase.length)
         : virtualPath.substring(virtualPath.lastIndexOf("/") + 1);
+    if (tableSize > 0 && webcilVersion === webcilWrapperVersionSharedMemory) {
+        shareR2RModuleWithThreads(module, payloadPtr, payloadSize, tableBase, tableSize, virtualPath);
+    }
     _ems_.dotnetLogger.debug(`Registered Webcil assembly '${virtualPath}' (name: '${name}') at ${payloadPtr.toString(16)} length ${payloadSize}`);
     loadedAssemblies.set(virtualPath, { ptr: payloadPtr, length: payloadSize });
     loadedAssemblies.set(name, { ptr: payloadPtr, length: payloadSize });
