@@ -56,12 +56,33 @@ namespace direct_pinvoke {
     int32_t GlobalizationNative_StartsWith (void *, void *, int32_t, void *, int32_t, int32_t, void *) __asm__("GlobalizationNative_StartsWith");
     int32_t GlobalizationNative_ToAscii (uint32_t, void *, int32_t, void *, int32_t) __asm__("GlobalizationNative_ToAscii");
     int32_t GlobalizationNative_ToUnicode (uint32_t, void *, int32_t, void *, int32_t) __asm__("GlobalizationNative_ToUnicode");
+#ifndef FEATURE_WASM_MANAGED_THREADS
     void * SystemInteropJS_BindJSImportST (void *) __asm__("SystemInteropJS_BindJSImportST");
+#endif
     void SystemInteropJS_CancelPromise (void *) __asm__("SystemInteropJS_CancelPromise");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void SystemInteropJS_CancelPromisePost (void *, void *) __asm__("SystemInteropJS_CancelPromisePost");
+    void SystemInteropJS_InstallWebWorkerInterop (void *, void *, void *, void *) __asm__("SystemInteropJS_InstallWebWorkerInterop");
+#endif
     void SystemInteropJS_InvokeJSFunction (void *, void *) __asm__("SystemInteropJS_InvokeJSFunction");
+#ifndef FEATURE_WASM_MANAGED_THREADS
     void SystemInteropJS_InvokeJSImportST (int32_t, void *) __asm__("SystemInteropJS_InvokeJSImportST");
+#else
+    void SystemInteropJS_InvokeJSFunctionSend (void *, void *, void *) __asm__("SystemInteropJS_InvokeJSFunctionSend");
+    void SystemInteropJS_InvokeJSImportAsyncPost (void *, void *, void *) __asm__("SystemInteropJS_InvokeJSImportAsyncPost");
+    void SystemInteropJS_InvokeJSImportSync (void *, void *) __asm__("SystemInteropJS_InvokeJSImportSync");
+    void SystemInteropJS_InvokeJSImportSyncSend (void *, void *, void *) __asm__("SystemInteropJS_InvokeJSImportSyncSend");
+#endif
     void SystemInteropJS_ReleaseCSOwnedObject (void *) __asm__("SystemInteropJS_ReleaseCSOwnedObject");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void SystemInteropJS_ReleaseCSOwnedObjectPost (void *, void *) __asm__("SystemInteropJS_ReleaseCSOwnedObjectPost");
+#endif
     void SystemInteropJS_ResolveOrRejectPromise (void *) __asm__("SystemInteropJS_ResolveOrRejectPromise");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void SystemInteropJS_ResolveOrRejectPromisePost (void *, void *) __asm__("SystemInteropJS_ResolveOrRejectPromisePost");
+    void SystemInteropJS_ScheduleSynchronizationContext (void *) __asm__("SystemInteropJS_ScheduleSynchronizationContext");
+    void SystemInteropJS_UninstallWebWorkerInterop () __asm__("SystemInteropJS_UninstallWebWorkerInterop");
+#endif
     void * SystemJS_GetLocaleInfo (void *, int32_t, void *, int32_t, void *, int32_t, void *) __asm__("SystemJS_GetLocaleInfo");
     int32_t SystemNative_Access (void *, int32_t) __asm__("SystemNative_Access");
     void * SystemNative_AlignedAlloc (void *, void *) __asm__("SystemNative_AlignedAlloc");
@@ -92,6 +113,9 @@ namespace direct_pinvoke {
     void * SystemNative_GetCommandLine (void *) __asm__("SystemNative_GetCommandLine");
     double SystemNative_GetCpuUtilization (void *) __asm__("SystemNative_GetCpuUtilization");
     int32_t SystemNative_GetCryptographicallySecureRandomBytes (void *, int32_t) __asm__("SystemNative_GetCryptographicallySecureRandomBytes");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    uint64_t SystemNative_GetCurrentThreadId () __asm__("SystemNative_GetCurrentThreadId");
+#endif
     void * SystemNative_GetCwd (void *, int32_t) __asm__("SystemNative_GetCwd");
     void * SystemNative_GetDefaultSearchOrderPseudoHandle () __asm__("SystemNative_GetDefaultSearchOrderPseudoHandle");
     int32_t SystemNative_GetErrNo () __asm__("SystemNative_GetErrNo");
@@ -112,6 +136,15 @@ namespace direct_pinvoke {
     int32_t SystemNative_LockFileRegion (void *, int64_t, int64_t, int32_t) __asm__("SystemNative_LockFileRegion");
     void SystemNative_Log (void *, int32_t) __asm__("SystemNative_Log");
     void SystemNative_LogError (void *, int32_t) __asm__("SystemNative_LogError");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void SystemNative_LowLevelMonitor_Acquire (void *) __asm__("SystemNative_LowLevelMonitor_Acquire");
+    void * SystemNative_LowLevelMonitor_Create () __asm__("SystemNative_LowLevelMonitor_Create");
+    void SystemNative_LowLevelMonitor_Destroy (void *) __asm__("SystemNative_LowLevelMonitor_Destroy");
+    void SystemNative_LowLevelMonitor_Release (void *) __asm__("SystemNative_LowLevelMonitor_Release");
+    void SystemNative_LowLevelMonitor_Signal_Release (void *) __asm__("SystemNative_LowLevelMonitor_Signal_Release");
+    int32_t SystemNative_LowLevelMonitor_TimedWait (void *, int32_t) __asm__("SystemNative_LowLevelMonitor_TimedWait");
+    void SystemNative_LowLevelMonitor_Wait (void *) __asm__("SystemNative_LowLevelMonitor_Wait");
+#endif
     int32_t SystemNative_MAdvise (void *, uint64_t, int32_t) __asm__("SystemNative_MAdvise");
     void * SystemNative_MMap (void *, uint64_t, int32_t, int32_t, void *, int64_t) __asm__("SystemNative_MMap");
     int32_t SystemNative_MSync (void *, uint64_t, int32_t) __asm__("SystemNative_MSync");
@@ -137,6 +170,9 @@ namespace direct_pinvoke {
     void * SystemNative_Realloc (void *, void *) __asm__("SystemNative_Realloc");
     int32_t SystemNative_Rename (void *, void *) __asm__("SystemNative_Rename");
     int32_t SystemNative_RmDir (void *) __asm__("SystemNative_RmDir");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    int32_t SystemNative_SchedGetCpu () __asm__("SystemNative_SchedGetCpu");
+#endif
     void SystemNative_SetErrNo (int32_t) __asm__("SystemNative_SetErrNo");
     void * SystemNative_ShmOpen (void *, int32_t, int32_t) __asm__("SystemNative_ShmOpen");
     int32_t SystemNative_ShmUnlink (void *) __asm__("SystemNative_ShmUnlink");
@@ -145,7 +181,9 @@ namespace direct_pinvoke {
     int32_t SystemNative_SymLink (void *, void *) __asm__("SystemNative_SymLink");
     int64_t SystemNative_SysConf (int32_t) __asm__("SystemNative_SysConf");
     void SystemNative_SysLog (int32_t, void *, void *) __asm__("SystemNative_SysLog");
+#ifndef FEATURE_WASM_MANAGED_THREADS
     int32_t SystemNative_ThreadSleep (int32_t) __asm__("SystemNative_ThreadSleep");
+#endif
     int32_t SystemNative_UTimensat (void *, void *) __asm__("SystemNative_UTimensat");
     int32_t SystemNative_Unlink (void *) __asm__("SystemNative_Unlink");
     int32_t SystemNative_Write (void *, void *, int32_t) __asm__("SystemNative_Write");
@@ -232,6 +270,9 @@ static const Entry s_libSystem_Native [] = {
     { "SystemNative_GetCommandLine", (void*)&direct_pinvoke::SystemNative_GetCommandLine }, // System.Private.CoreLib
     { "SystemNative_GetCpuUtilization", (void*)&direct_pinvoke::SystemNative_GetCpuUtilization }, // System.Private.CoreLib
     { "SystemNative_GetCryptographicallySecureRandomBytes", (void*)&direct_pinvoke::SystemNative_GetCryptographicallySecureRandomBytes }, // System.IO.Compression, System.Private.CoreLib, System.Security.Cryptography
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemNative_GetCurrentThreadId", (void*)&direct_pinvoke::SystemNative_GetCurrentThreadId }, // System.Private.CoreLib
+#endif
     { "SystemNative_GetCwd", (void*)&direct_pinvoke::SystemNative_GetCwd }, // System.Private.CoreLib
     { "SystemNative_GetDefaultSearchOrderPseudoHandle", (void*)&direct_pinvoke::SystemNative_GetDefaultSearchOrderPseudoHandle }, // System.Private.CoreLib
     { "SystemNative_GetErrNo", (void*)&direct_pinvoke::SystemNative_GetErrNo }, // System.Private.CoreLib
@@ -252,6 +293,15 @@ static const Entry s_libSystem_Native [] = {
     { "SystemNative_LockFileRegion", (void*)&direct_pinvoke::SystemNative_LockFileRegion }, // System.Private.CoreLib
     { "SystemNative_Log", (void*)&direct_pinvoke::SystemNative_Log }, // System.Private.CoreLib
     { "SystemNative_LogError", (void*)&direct_pinvoke::SystemNative_LogError }, // System.Private.CoreLib
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemNative_LowLevelMonitor_Acquire", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Acquire }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_Create", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Create }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_Destroy", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Destroy }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_Release", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Release }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_Signal_Release", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Signal_Release }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_TimedWait", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_TimedWait }, // System.Private.CoreLib
+    { "SystemNative_LowLevelMonitor_Wait", (void*)&direct_pinvoke::SystemNative_LowLevelMonitor_Wait }, // System.Private.CoreLib
+#endif
     { "SystemNative_MAdvise", (void*)&direct_pinvoke::SystemNative_MAdvise }, // System.IO.MemoryMappedFiles
     { "SystemNative_MMap", (void*)&direct_pinvoke::SystemNative_MMap }, // System.IO.MemoryMappedFiles
     { "SystemNative_MSync", (void*)&direct_pinvoke::SystemNative_MSync }, // System.IO.MemoryMappedFiles
@@ -277,6 +327,9 @@ static const Entry s_libSystem_Native [] = {
     { "SystemNative_Realloc", (void*)&direct_pinvoke::SystemNative_Realloc }, // System.Private.CoreLib
     { "SystemNative_Rename", (void*)&direct_pinvoke::SystemNative_Rename }, // System.Private.CoreLib
     { "SystemNative_RmDir", (void*)&direct_pinvoke::SystemNative_RmDir }, // System.Private.CoreLib
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemNative_SchedGetCpu", (void*)&direct_pinvoke::SystemNative_SchedGetCpu }, // System.Private.CoreLib
+#endif
     { "SystemNative_SetErrNo", (void*)&direct_pinvoke::SystemNative_SetErrNo }, // System.Private.CoreLib
     { "SystemNative_ShmOpen", (void*)&direct_pinvoke::SystemNative_ShmOpen }, // System.IO.MemoryMappedFiles
     { "SystemNative_ShmUnlink", (void*)&direct_pinvoke::SystemNative_ShmUnlink }, // System.IO.MemoryMappedFiles
@@ -285,7 +338,9 @@ static const Entry s_libSystem_Native [] = {
     { "SystemNative_SymLink", (void*)&direct_pinvoke::SystemNative_SymLink }, // System.Private.CoreLib
     { "SystemNative_SysConf", (void*)&direct_pinvoke::SystemNative_SysConf }, // System.IO.MemoryMappedFiles, System.Private.CoreLib
     { "SystemNative_SysLog", (void*)&direct_pinvoke::SystemNative_SysLog }, // System.Private.CoreLib
+#ifndef FEATURE_WASM_MANAGED_THREADS
     { "SystemNative_ThreadSleep", (void*)&direct_pinvoke::SystemNative_ThreadSleep }, // System.Private.CoreLib
+#endif
     { "SystemNative_UTimensat", (void*)&direct_pinvoke::SystemNative_UTimensat }, // System.Private.CoreLib
     { "SystemNative_Unlink", (void*)&direct_pinvoke::SystemNative_Unlink }, // System.IO.MemoryMappedFiles, System.Private.CoreLib
     { "SystemNative_Write", (void*)&direct_pinvoke::SystemNative_Write }, // System.Console, System.Private.CoreLib
@@ -298,12 +353,33 @@ static const Entry s_libSystem_Native_Browser [] = {
 };
 
 static const Entry s_libSystem_Runtime_InteropServices_JavaScript_Native [] = {
+#ifndef FEATURE_WASM_MANAGED_THREADS
     { "SystemInteropJS_BindJSImportST", (void*)&direct_pinvoke::SystemInteropJS_BindJSImportST }, // System.Runtime.InteropServices.JavaScript
+#endif
     { "SystemInteropJS_CancelPromise", (void*)&direct_pinvoke::SystemInteropJS_CancelPromise }, // System.Runtime.InteropServices.JavaScript
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemInteropJS_CancelPromisePost", (void*)&direct_pinvoke::SystemInteropJS_CancelPromisePost }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_InstallWebWorkerInterop", (void*)&direct_pinvoke::SystemInteropJS_InstallWebWorkerInterop }, // System.Runtime.InteropServices.JavaScript
+#endif
     { "SystemInteropJS_InvokeJSFunction", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSFunction }, // System.Runtime.InteropServices.JavaScript
+#ifndef FEATURE_WASM_MANAGED_THREADS
     { "SystemInteropJS_InvokeJSImportST", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSImportST }, // System.Runtime.InteropServices.JavaScript
+#else
+    { "SystemInteropJS_InvokeJSFunctionSend", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSFunctionSend }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_InvokeJSImportAsyncPost", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSImportAsyncPost }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_InvokeJSImportSync", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSImportSync }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_InvokeJSImportSyncSend", (void*)&direct_pinvoke::SystemInteropJS_InvokeJSImportSyncSend }, // System.Runtime.InteropServices.JavaScript
+#endif
     { "SystemInteropJS_ReleaseCSOwnedObject", (void*)&direct_pinvoke::SystemInteropJS_ReleaseCSOwnedObject }, // System.Runtime.InteropServices.JavaScript
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemInteropJS_ReleaseCSOwnedObjectPost", (void*)&direct_pinvoke::SystemInteropJS_ReleaseCSOwnedObjectPost }, // System.Runtime.InteropServices.JavaScript
+#endif
     { "SystemInteropJS_ResolveOrRejectPromise", (void*)&direct_pinvoke::SystemInteropJS_ResolveOrRejectPromise }, // System.Runtime.InteropServices.JavaScript
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "SystemInteropJS_ResolveOrRejectPromisePost", (void*)&direct_pinvoke::SystemInteropJS_ResolveOrRejectPromisePost }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_ScheduleSynchronizationContext", (void*)&direct_pinvoke::SystemInteropJS_ScheduleSynchronizationContext }, // System.Runtime.InteropServices.JavaScript
+    { "SystemInteropJS_UninstallWebWorkerInterop", (void*)&direct_pinvoke::SystemInteropJS_UninstallWebWorkerInterop }, // System.Runtime.InteropServices.JavaScript
+#endif
 };
 
 typedef struct PInvokeTable {
@@ -315,9 +391,17 @@ typedef struct PInvokeTable {
 static PInvokeTable s_PInvokeTables[] = {
     {"libSystem.Globalization.Native", s_libSystem_Globalization_Native, 34},
     {"libSystem.IO.Compression.Native", s_libSystem_IO_Compression_Native, 9},
+#ifndef FEATURE_WASM_MANAGED_THREADS
     {"libSystem.Native", s_libSystem_Native, 88},
+#else
+    {"libSystem.Native", s_libSystem_Native, 96},
+#endif
     {"libSystem.Native.Browser", s_libSystem_Native_Browser, 1},
+#ifndef FEATURE_WASM_MANAGED_THREADS
     {"libSystem.Runtime.InteropServices.JavaScript.Native", s_libSystem_Runtime_InteropServices_JavaScript_Native, 6}
+#else
+    {"libSystem.Runtime.InteropServices.JavaScript.Native", s_libSystem_Runtime_InteropServices_JavaScript_Native, 14}
+#endif
 };
 const size_t s_PInvokeTablesCount = sizeof(s_PInvokeTables) / sizeof(s_PInvokeTables[0]);
 
@@ -424,6 +508,9 @@ extern "C" {
     void RuntimeHelper_Environment_FailFast (void *, void *, void *, void *, void *) __asm__("Environment_FailFast");
     void * RuntimeHelper_Environment_GetEnviron (void *) __asm__("Environment_GetEnviron");
     void * RuntimeHelper_Environment_GetEnvironmentVariable (void *, void *) __asm__("Environment_GetEnvironmentVariable");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    int32_t RuntimeHelper_Environment_GetProcessorCount (void *) __asm__("Environment_GetProcessorCount");
+#endif
     int32_t RuntimeHelper_Environment_SetEnvironmentVariable (void *, void *) __asm__("Environment_SetEnvironmentVariable");
     int32_t RuntimeHelper_Environment_get_ExitCode (uintptr_t, uintptr_t) __asm__("Environment_get_ExitCode");
     void RuntimeHelper_Environment_set_ExitCode (uintptr_t, int32_t, uintptr_t) __asm__("Environment_set_ExitCode");
@@ -437,6 +524,9 @@ extern "C" {
     void * RuntimeHelper_EventPipeInternal_GetProvider (void *, void *) __asm__("EventPipeInternal_GetProvider");
     int32_t RuntimeHelper_EventPipeInternal_GetSessionInfo (uint64_t, void *, void *) __asm__("EventPipeInternal_GetSessionInfo");
     int32_t RuntimeHelper_EventPipeInternal_SignalSession (uint64_t, void *) __asm__("EventPipeInternal_SignalSession");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    int32_t RuntimeHelper_EventPipeInternal_WaitForSessionSignal (uint64_t, int32_t, void *) __asm__("EventPipeInternal_WaitForSessionSignal");
+#endif
     void RuntimeHelper_EventPipeInternal_WriteEventData (void *, void *, uint32_t, void *, void *, void *) __asm__("EventPipeInternal_WriteEventData");
     void RuntimeHelper_ExceptionNative_GetFrozenStackTrace (void *, void *, void *) __asm__("ExceptionNative_GetFrozenStackTrace");
     void RuntimeHelper_ExceptionNative_GetMessageFromNativeResources (int32_t, void *, void *) __asm__("ExceptionNative_GetMessageFromNativeResources");
@@ -497,6 +587,10 @@ extern "C" {
     void * RuntimeHelper_GenericHandleWorker (void *, void *, void *, uint32_t, void *, void *) __asm__("GenericHandleWorker");
     void * RuntimeHelper_GetCurrentExInfo () __asm__("GetCurrentExInfo");
     void RuntimeHelper_GetFileLoadExceptionMessage (int32_t, void *, void *) __asm__("GetFileLoadExceptionMessage");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void RuntimeHelper_GetThreadStaticsByIndex (void *, int32_t, int32_t, void *) __asm__("GetThreadStaticsByIndex");
+    void RuntimeHelper_GetThreadStaticsByMethodTable (void *, void *, int32_t, void *) __asm__("GetThreadStaticsByMethodTable");
+#endif
     void RuntimeHelper_GetTypeLoadExceptionMessage (int32_t, void *, void *) __asm__("GetTypeLoadExceptionMessage");
     void RuntimeHelper_InitClassHelper (void *, void *) __asm__("InitClassHelper");
     int32_t RuntimeHelper_Interlocked_CompareExchange32 (uintptr_t, void *, int32_t, int32_t, uintptr_t) __asm__("Interlocked_CompareExchange32");
@@ -632,6 +726,10 @@ extern "C" {
     void RuntimeHelper_ModuleHandle_ResolveField (void *, int32_t, void *, int32_t, void *, int32_t, void *, void *) __asm__("ModuleHandle_ResolveField");
     void * RuntimeHelper_ModuleHandle_ResolveMethod (void *, int32_t, void *, int32_t, void *, int32_t, void *) __asm__("ModuleHandle_ResolveMethod");
     void RuntimeHelper_ModuleHandle_ResolveType (void *, int32_t, void *, int32_t, void *, int32_t, void *, void *) __asm__("ModuleHandle_ResolveType");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void RuntimeHelper_MultiCoreJIT_InternalSetProfileRoot (void *, void *) __asm__("MultiCoreJIT_InternalSetProfileRoot");
+    void RuntimeHelper_MultiCoreJIT_InternalStartProfile (void *, void *, void *) __asm__("MultiCoreJIT_InternalStartProfile");
+#endif
     void * RuntimeHelper_NativeLibrary_LoadByName (void *, void *, int32_t, uint32_t, int32_t, void *) __asm__("NativeLibrary_LoadByName");
     void RuntimeHelper_NativeRuntimeEventSource_LogContentionLockCreated (void *, void *, uint32_t, void *) __asm__("NativeRuntimeEventSource_LogContentionLockCreated");
     void RuntimeHelper_NativeRuntimeEventSource_LogContentionStart (uint32_t, uint32_t, void *, void *, uint64_t, void *) __asm__("NativeRuntimeEventSource_LogContentionStart");
@@ -799,13 +897,36 @@ extern "C" {
     void RuntimeHelper_SystemJS_MarkAsyncMain () __asm__("SystemJS_MarkAsyncMain");
     void RuntimeHelper_SystemJS_RejectMainPromise (void *, int32_t, void *, int32_t) __asm__("SystemJS_RejectMainPromise");
     void RuntimeHelper_SystemJS_ResolveMainPromise (int32_t) __asm__("SystemJS_ResolveMainPromise");
+#ifndef FEATURE_WASM_MANAGED_THREADS
     void RuntimeHelper_SystemJS_ScheduleBackgroundJob () __asm__("SystemJS_ScheduleBackgroundJob");
     void RuntimeHelper_SystemJS_ScheduleTimer (int32_t) __asm__("SystemJS_ScheduleTimer");
+#endif
     void * RuntimeHelper_TailCallHelp_AllocTailCallArgBufferInternal (int32_t, void *) __asm__("TailCallHelp_AllocTailCallArgBufferInternal");
     void RuntimeHelper_ThreadNative_Abort (void *, void *) __asm__("ThreadNative_Abort");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void RuntimeHelper_ThreadNative_GetCurrentThread (void *, void *) __asm__("ThreadNative_GetCurrentThread");
+    int32_t RuntimeHelper_ThreadNative_GetIsBackground (void *) __asm__("ThreadNative_GetIsBackground");
+#endif
     void RuntimeHelper_ThreadNative_GetQCallSpecialException (void *, void *, void *) __asm__("ThreadNative_GetQCallSpecialException");
     int32_t RuntimeHelper_ThreadNative_GetThreadState (void *) __asm__("ThreadNative_GetThreadState");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void RuntimeHelper_ThreadNative_InformThreadNameChange (void *, void *, int32_t, void *) __asm__("ThreadNative_InformThreadNameChange");
+    void RuntimeHelper_ThreadNative_Initialize (void *, void *) __asm__("ThreadNative_Initialize");
+    void RuntimeHelper_ThreadNative_PollGC () __asm__("ThreadNative_PollGC");
+#endif
     void RuntimeHelper_ThreadNative_ResetAbort () __asm__("ThreadNative_ResetAbort");
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    void RuntimeHelper_ThreadNative_SetIsBackground (void *, int32_t, void *) __asm__("ThreadNative_SetIsBackground");
+    void RuntimeHelper_ThreadNative_SetPriority (void *, int32_t, void *) __asm__("ThreadNative_SetPriority");
+    int32_t RuntimeHelper_ThreadNative_Start (void *, int32_t, int32_t, int32_t, void *, void *, void *) __asm__("ThreadNative_Start");
+    int32_t RuntimeHelper_Thread_CatchAtSafePoint (uintptr_t, uintptr_t) __asm__("Thread_CatchAtSafePoint");
+    int32_t RuntimeHelper_Thread_GetOptimalMaxSpinWaitsPerSpinIteration () __asm__("Thread_GetOptimalMaxSpinWaitsPerSpinIteration");
+    void * RuntimeHelper_Thread_GetThreadStaticsBase (uintptr_t, uintptr_t) __asm__("Thread_GetThreadStaticsBase");
+    void RuntimeHelper_Thread_InternalFinalize (uintptr_t, void *, uintptr_t) __asm__("Thread_InternalFinalize");
+    void RuntimeHelper_Thread_SpinWait (int32_t) __asm__("Thread_SpinWait");
+    void RuntimeHelper_Thread_WarnAboutBlockingWait (uintptr_t, void *, int32_t, uintptr_t) __asm__("Thread_WarnAboutBlockingWait");
+    int32_t RuntimeHelper_Thread_Yield () __asm__("Thread_Yield");
+#endif
     void RuntimeHelper_ThrowInvalidCastException (void *, void *, void *) __asm__("ThrowInvalidCastException");
     void RuntimeHelper_TypeBuilder_AddInterfaceImpl (void *, int32_t, int32_t, void *) __asm__("TypeBuilder_AddInterfaceImpl");
     void RuntimeHelper_TypeBuilder_DefineCustomAttribute (void *, int32_t, int32_t, void *, int32_t, void *) __asm__("TypeBuilder_DefineCustomAttribute");
@@ -930,6 +1051,9 @@ static const Entry s_RuntimeHelpers[] = {
     { "Environment_FailFast", (void*)&RuntimeHelper_Environment_FailFast },
     { "Environment_GetEnviron", (void*)&RuntimeHelper_Environment_GetEnviron },
     { "Environment_GetEnvironmentVariable", (void*)&RuntimeHelper_Environment_GetEnvironmentVariable },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "Environment_GetProcessorCount", (void*)&RuntimeHelper_Environment_GetProcessorCount },
+#endif
     { "Environment_SetEnvironmentVariable", (void*)&RuntimeHelper_Environment_SetEnvironmentVariable },
     { "Environment_get_ExitCode", (void*)&RuntimeHelper_Environment_get_ExitCode },
     { "Environment_set_ExitCode", (void*)&RuntimeHelper_Environment_set_ExitCode },
@@ -943,6 +1067,9 @@ static const Entry s_RuntimeHelpers[] = {
     { "EventPipeInternal_GetProvider", (void*)&RuntimeHelper_EventPipeInternal_GetProvider },
     { "EventPipeInternal_GetSessionInfo", (void*)&RuntimeHelper_EventPipeInternal_GetSessionInfo },
     { "EventPipeInternal_SignalSession", (void*)&RuntimeHelper_EventPipeInternal_SignalSession },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "EventPipeInternal_WaitForSessionSignal", (void*)&RuntimeHelper_EventPipeInternal_WaitForSessionSignal },
+#endif
     { "EventPipeInternal_WriteEventData", (void*)&RuntimeHelper_EventPipeInternal_WriteEventData },
     { "ExceptionNative_GetFrozenStackTrace", (void*)&RuntimeHelper_ExceptionNative_GetFrozenStackTrace },
     { "ExceptionNative_GetMessageFromNativeResources", (void*)&RuntimeHelper_ExceptionNative_GetMessageFromNativeResources },
@@ -1003,6 +1130,10 @@ static const Entry s_RuntimeHelpers[] = {
     { "GenericHandleWorker", (void*)&RuntimeHelper_GenericHandleWorker },
     { "GetCurrentExInfo", (void*)&RuntimeHelper_GetCurrentExInfo },
     { "GetFileLoadExceptionMessage", (void*)&RuntimeHelper_GetFileLoadExceptionMessage },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "GetThreadStaticsByIndex", (void*)&RuntimeHelper_GetThreadStaticsByIndex },
+    { "GetThreadStaticsByMethodTable", (void*)&RuntimeHelper_GetThreadStaticsByMethodTable },
+#endif
     { "GetTypeLoadExceptionMessage", (void*)&RuntimeHelper_GetTypeLoadExceptionMessage },
     { "InitClassHelper", (void*)&RuntimeHelper_InitClassHelper },
     { "Interlocked_CompareExchange32", (void*)&RuntimeHelper_Interlocked_CompareExchange32 },
@@ -1138,6 +1269,10 @@ static const Entry s_RuntimeHelpers[] = {
     { "ModuleHandle_ResolveField", (void*)&RuntimeHelper_ModuleHandle_ResolveField },
     { "ModuleHandle_ResolveMethod", (void*)&RuntimeHelper_ModuleHandle_ResolveMethod },
     { "ModuleHandle_ResolveType", (void*)&RuntimeHelper_ModuleHandle_ResolveType },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "MultiCoreJIT_InternalSetProfileRoot", (void*)&RuntimeHelper_MultiCoreJIT_InternalSetProfileRoot },
+    { "MultiCoreJIT_InternalStartProfile", (void*)&RuntimeHelper_MultiCoreJIT_InternalStartProfile },
+#endif
     { "NativeLibrary_LoadByName", (void*)&RuntimeHelper_NativeLibrary_LoadByName },
     { "NativeRuntimeEventSource_LogContentionLockCreated", (void*)&RuntimeHelper_NativeRuntimeEventSource_LogContentionLockCreated },
     { "NativeRuntimeEventSource_LogContentionStart", (void*)&RuntimeHelper_NativeRuntimeEventSource_LogContentionStart },
@@ -1305,13 +1440,36 @@ static const Entry s_RuntimeHelpers[] = {
     { "SystemJS_MarkAsyncMain", (void*)&RuntimeHelper_SystemJS_MarkAsyncMain },
     { "SystemJS_RejectMainPromise", (void*)&RuntimeHelper_SystemJS_RejectMainPromise },
     { "SystemJS_ResolveMainPromise", (void*)&RuntimeHelper_SystemJS_ResolveMainPromise },
+#ifndef FEATURE_WASM_MANAGED_THREADS
     { "SystemJS_ScheduleBackgroundJob", (void*)&RuntimeHelper_SystemJS_ScheduleBackgroundJob },
     { "SystemJS_ScheduleTimer", (void*)&RuntimeHelper_SystemJS_ScheduleTimer },
+#endif
     { "TailCallHelp_AllocTailCallArgBufferInternal", (void*)&RuntimeHelper_TailCallHelp_AllocTailCallArgBufferInternal },
     { "ThreadNative_Abort", (void*)&RuntimeHelper_ThreadNative_Abort },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "ThreadNative_GetCurrentThread", (void*)&RuntimeHelper_ThreadNative_GetCurrentThread },
+    { "ThreadNative_GetIsBackground", (void*)&RuntimeHelper_ThreadNative_GetIsBackground },
+#endif
     { "ThreadNative_GetQCallSpecialException", (void*)&RuntimeHelper_ThreadNative_GetQCallSpecialException },
     { "ThreadNative_GetThreadState", (void*)&RuntimeHelper_ThreadNative_GetThreadState },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "ThreadNative_InformThreadNameChange", (void*)&RuntimeHelper_ThreadNative_InformThreadNameChange },
+    { "ThreadNative_Initialize", (void*)&RuntimeHelper_ThreadNative_Initialize },
+    { "ThreadNative_PollGC", (void*)&RuntimeHelper_ThreadNative_PollGC },
+#endif
     { "ThreadNative_ResetAbort", (void*)&RuntimeHelper_ThreadNative_ResetAbort },
+#ifdef FEATURE_WASM_MANAGED_THREADS
+    { "ThreadNative_SetIsBackground", (void*)&RuntimeHelper_ThreadNative_SetIsBackground },
+    { "ThreadNative_SetPriority", (void*)&RuntimeHelper_ThreadNative_SetPriority },
+    { "ThreadNative_Start", (void*)&RuntimeHelper_ThreadNative_Start },
+    { "Thread_CatchAtSafePoint", (void*)&RuntimeHelper_Thread_CatchAtSafePoint },
+    { "Thread_GetOptimalMaxSpinWaitsPerSpinIteration", (void*)&RuntimeHelper_Thread_GetOptimalMaxSpinWaitsPerSpinIteration },
+    { "Thread_GetThreadStaticsBase", (void*)&RuntimeHelper_Thread_GetThreadStaticsBase },
+    { "Thread_InternalFinalize", (void*)&RuntimeHelper_Thread_InternalFinalize },
+    { "Thread_SpinWait", (void*)&RuntimeHelper_Thread_SpinWait },
+    { "Thread_WarnAboutBlockingWait", (void*)&RuntimeHelper_Thread_WarnAboutBlockingWait },
+    { "Thread_Yield", (void*)&RuntimeHelper_Thread_Yield },
+#endif
     { "ThrowInvalidCastException", (void*)&RuntimeHelper_ThrowInvalidCastException },
     { "TypeBuilder_AddInterfaceImpl", (void*)&RuntimeHelper_TypeBuilder_AddInterfaceImpl },
     { "TypeBuilder_DefineCustomAttribute", (void*)&RuntimeHelper_TypeBuilder_DefineCustomAttribute },

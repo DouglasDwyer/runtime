@@ -553,6 +553,8 @@ INST2(i16x8_relaxed_q15mulr_s,                 "i16x8.relaxed_q15mulr_s",       
 INST2(i16x8_relaxed_dot_i8x16_i7x16_s,         "i16x8.relaxed_dot_i8x16_i7x16_s",         0, IF_OPCODE, 0xFD, 0x112)
 INST2(i32x4_relaxed_dot_i8x16_i7x16_add_s,     "i32x4.relaxed_dot_i8x16_i7x16_add_s",     0, IF_OPCODE, 0xFD, 0x113)
 
+INST2(i32_atomic_load,                         "i32.atomic.load",                         0, IF_MEMARG, 0xFE, 0x10)
+
 // clang-format on
 
 #undef INST

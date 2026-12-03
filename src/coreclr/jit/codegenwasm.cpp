@@ -3220,6 +3220,12 @@ void CodeGen::genCodeForIndir(GenTreeIndir* tree)
 
     // TODO-WASM: Memory barriers
 
+    instruction ins = (type == TYP_SIMD12) ? INS_invalid : ins_Load(type);
+    if (tree->IsVolatile() && (type == TYP_INT) && (JitConfig.JitWasmGCPolls() != 0))
+    {
+        ins = INS_i32_atomic_load;
+    }
+
     if (addr->isContained() && !addr->OperIs(GT_LEA))
     {
         // A contained address constant folds into the memarg offset, so emit just the address base here.
@@ -3234,7 +3240,7 @@ void CodeGen::genCodeForIndir(GenTreeIndir* tree)
         {
             GetEmitter()->emitImageBase();
         }
-        GetEmitter()->emitIns_MemargAddress(ins_Load(type), emitActualTypeSize(type),
+        GetEmitter()->emitIns_MemargAddress(ins, emitActualTypeSize(type),
                                             (void*)addr->AsIntConCommon()->IntegralValue());
     }
     else if (type == TYP_SIMD12)
@@ -3245,7 +3251,7 @@ void CodeGen::genCodeForIndir(GenTreeIndir* tree)
     {
         // A contained address mode's offset or a folded local's frame offset supplies the memarg.
         //
-        GetEmitter()->emitIns_I(ins_Load(type), emitActualTypeSize(type), genWasmMemargOffset(addr));
+        GetEmitter()->emitIns_I(ins, emitActualTypeSize(type), genWasmMemargOffset(addr));
     }
 
     WasmProduceReg(tree);

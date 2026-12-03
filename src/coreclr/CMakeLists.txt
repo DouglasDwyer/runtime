@@ -53,6 +53,9 @@ if(NOT DEFINED FEATURE_MULTITHREADING AND NOT CLR_CMAKE_TARGET_ARCH_WASMARCH)
 endif()
 if(FEATURE_MULTITHREADING)
   add_compile_definitions(FEATURE_MULTITHREADING)
+  if(CLR_CMAKE_TARGET_ARCH_WASMARCH)
+    add_compile_definitions(FEATURE_WASM_MANAGED_THREADS)
+  endif()
 endif()
 
 #----------------------------------------------------

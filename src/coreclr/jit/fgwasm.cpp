@@ -3742,6 +3742,44 @@ PhaseStatus Compiler::fgWasmProfInstrument()
 }
 
 //-----------------------------------------------------------------------------
+// fgWasmMarkLoopGCPolls: request a GC poll at every loop back-edge
+//
+// Returns:
+//   suitable phase status
+//
+PhaseStatus Compiler::fgWasmMarkLoopGCPolls()
+{
+    if (JitConfig.JitWasmGCPolls() == 0)
+    {
+        return PhaseStatus::MODIFIED_NOTHING;
+    }
+
+    FlowGraphDfsTree* const dfsTree = fgComputeDfs();
+    bool                    marked  = false;
+
+    for (unsigned i = 0; i < dfsTree->GetPostOrderCount(); i++)
+    {
+        BasicBlock* const source = dfsTree->GetPostOrder(i);
+        source->VisitRegularSuccs(this, [&](BasicBlock* target) {
+            if (dfsTree->IsAncestor(target, source))
+            {
+                source->SetFlags(BBF_NEEDS_GCPOLL);
+                marked = true;
+            }
+
+            return BasicBlockVisit::Continue;
+        });
+    }
+
+    if (marked)
+    {
+        optMethodFlags |= OMF_NEEDS_GCPOLLS;
+    }
+
+    return PhaseStatus::MODIFIED_NOTHING;
+}
+
+//-----------------------------------------------------------------------------
 // fgWasmForwardLocalCopies: forward single-use local-to-local copies, and
 //   rematerialize single-use locals holding invariant values.
 //

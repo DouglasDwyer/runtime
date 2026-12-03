@@ -741,7 +741,7 @@ size_t emitter::emitSizeOfInsDsc(instrDesc* id) const
 unsigned emitter::emitGetAlignHintLog2(const instrDesc* id)
 {
     // FIXME
-    return 0;
+    return (id->idIns() == INS_i32_atomic_load) ? 2 : 0;
 }
 
 unsigned emitter::SizeOfULEB128(uint64_t value)

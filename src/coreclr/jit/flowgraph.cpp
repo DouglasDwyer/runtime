@@ -327,6 +327,10 @@ BasicBlock* Compiler::fgCreateGCPoll(GCPollType pollType, BasicBlock* block)
             value = gtNewIndOfIconHandleNode(TYP_INT, (size_t)addrTrap, GTF_ICON_GLOBAL_PTR);
         }
 
+#ifdef TARGET_WASM
+        value->gtFlags |= GTF_IND_VOLATILE;
+#endif
+
         // NOTE: in c++ an equivalent load is done via LoadWithoutBarrier() to ensure that the
         // program order is preserved. (not hoisted out of a loop or cached in a local, for example)
         //
