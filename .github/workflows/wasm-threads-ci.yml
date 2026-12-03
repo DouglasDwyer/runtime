@@ -1,0 +1,84 @@
+name: wasm-threads-ci
+
+on:
+  push:
+    branches: [wasm-threads-ci]
+  workflow_dispatch:
+
+jobs:
+  build-and-test:
+    name: browser-wasm CoreCLR (${{ matrix.flavor }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - flavor: single-threaded
+            build_args: ""
+            sample: src/mono/sample/wasm/console-node
+            project: Wasm.Console.Node.Sample.csproj
+            publish_args: ""
+            expected_exit: 3
+          - flavor: multithreaded
+            build_args: /p:WasmEnableThreads=true
+            sample: src/mono/sample/wasm/console-node-threads
+            project: Wasm.Console.Node.Threads.Sample.csproj
+            publish_args: -p:WasmEnableThreads=true
+            expected_exit: 0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: Build runtime and libraries
+        run: ./build.sh -os browser -c Release -subset clr+libs ${{ matrix.build_args }}
+      - name: Publish and run the sample (IL)
+        run: |
+          S=${{ matrix.sample }}
+          ./dotnet.sh publish $S/${{ matrix.project }} -c Release -p:UseMonoRuntime=false -p:RuntimeFlavor=CoreCLR ${{ matrix.publish_args }} -p:WasmBuildOnlyAfterPublish=true
+          cd $S/bin/publish/wwwroot
+          set +e
+          node --experimental-wasm-exnref main.mjs
+          code=$?
+          echo "exit code $code (expected ${{ matrix.expected_exit }})"
+          [ $code -eq ${{ matrix.expected_exit }} ]
+      - name: Publish and run the sample (ReadyToRun)
+        run: |
+          S=${{ matrix.sample }}
+          rm -rf $S/bin $S/obj
+          ./dotnet.sh publish $S/${{ matrix.project }} -c Release -p:UseMonoRuntime=false -p:RuntimeFlavor=CoreCLR ${{ matrix.publish_args }} -p:PublishReadyToRun=true -p:WasmBuildOnlyAfterPublish=true
+          cd $S/bin/publish/wwwroot
+          set +e
+          node --experimental-wasm-exnref main.mjs
+          code=$?
+          echo "exit code $code (expected ${{ matrix.expected_exit }})"
+          [ $code -eq ${{ matrix.expected_exit }} ]
+      - name: JS interop unit tests (multithreaded only)
+        if: matrix.flavor == 'multithreaded'
+        run: |
+          name=System.Runtime.InteropServices.JavaScript.Tests
+          csproj=$(ls src/libraries/System.Runtime.InteropServices.JavaScript/tests/System.Runtime.InteropServices.JavaScript.UnitTests/*.csproj | head -1)
+          ./dotnet.sh build $csproj -c Release -p:TargetOS=browser -p:TargetArchitecture=wasm -p:RuntimeFlavor=CoreCLR -p:WasmEnableThreads=true -p:LibrariesConfiguration=Release -p:RuntimeConfiguration=Release
+          W=artifacts/bin/$name/Release/net12.0-browser/browser-wasm/wwwroot
+          cd $W
+          set +e
+          timeout 2400 node --experimental-wasm-exnref test-main.mjs --run WasmTestRunner.dll $name.dll -notrait category=IgnoreForCI -notrait category=OuterLoop -notrait category=failing > $RUNNER_TEMP/js-tests.log 2>&1
+          echo "node exit code $?"
+          grep -E "Tests run:|\[FAIL\]" $RUNNER_TEMP/js-tests.log
+          for i in 1 2 3 4 5; do
+            node --experimental-wasm-exnref test-main.mjs --run WasmTestRunner.dll $name.dll -method System.Runtime.InteropServices.JavaScript.Tests.YieldAwaitableTests.TaskYieldsToBrowserLoop 2>&1 > $RUNNER_TEMP/yield-$i.log
+            grep -E "Tests run:" $RUNNER_TEMP/yield-$i.log
+          done
+          grep -E "Tests run:.*Failed: 0" $RUNNER_TEMP/js-tests.log
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.flavor == 'multithreaded'
+        with:
+          name: js-test-logs
+          path: ${{ runner.temp }}/*.log
