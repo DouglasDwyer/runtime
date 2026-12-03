@@ -268,6 +268,17 @@ void CodeGen::genZeroInitFrame(int untrLclHi, int untrLclLo, regNumber initReg, 
 }
 
 //------------------------------------------------------------------------
+// genWasmMemoryBarrier: emit a full fence when the target runs managed code on more than one thread.
+//
+void CodeGen::genWasmMemoryBarrier()
+{
+    if (JitConfig.JitWasmThreads() != 0)
+    {
+        GetEmitter()->emitIns_I(INS_atomic_fence, EA_4BYTE, 0);
+    }
+}
+
+//------------------------------------------------------------------------
 // genWasmZeroInit: zero memory using a scalar or v128 store, or memory.fill.
 //
 // Arguments:
@@ -1253,9 +1264,7 @@ void CodeGen::genCodeForTreeNode(GenTree* treeNode)
             break;
 
         case GT_MEMORYBARRIER:
-            // No-op for single-threaded wasm.
-            assert(!WASM_THREAD_SUPPORT);
-            JITDUMP("Ignoring GT_MEMORYBARRIER; single-threaded codegen\n");
+            genWasmMemoryBarrier();
             break;
 
         case GT_INTRINSIC:
@@ -3218,8 +3227,6 @@ void CodeGen::genCodeForIndir(GenTreeIndir* tree)
         genEmitNullCheck(GetMultiUseOperandReg(tree->Base()), tree->Base()->TypeGet());
     }
 
-    // TODO-WASM: Memory barriers
-
     if (addr->isContained() && !addr->OperIs(GT_LEA))
     {
         // A contained address constant folds into the memarg offset, so emit just the address base here.
@@ -3246,6 +3253,11 @@ void CodeGen::genCodeForIndir(GenTreeIndir* tree)
         // A contained address mode's offset or a folded local's frame offset supplies the memarg.
         //
         GetEmitter()->emitIns_I(ins_Load(type), emitActualTypeSize(type), genWasmMemargOffset(addr));
+    }
+
+    if (tree->IsVolatile())
+    {
+        genWasmMemoryBarrier();
     }
 
     WasmProduceReg(tree);
@@ -3288,7 +3300,10 @@ void CodeGen::genCodeForStoreInd(GenTreeStoreInd* tree)
     {
         var_types type = tree->TypeGet();
 
-        // TODO-WASM: Memory barriers
+        if (tree->IsVolatile())
+        {
+            genWasmMemoryBarrier();
+        }
 
         if (type == TYP_SIMD8)
         {
@@ -4171,6 +4186,11 @@ void CodeGen::genCodeForStoreBlk(GenTreeBlk* blkOp)
 
     if (isNativeOp)
     {
+        if (blkOp->IsVolatile())
+        {
+            genWasmMemoryBarrier();
+        }
+
         // The destination should already be on the stack.
         // A contained copy source still needs its address on the operand stack.
         if (isCopyBlk && src->isContained())
@@ -4192,6 +4212,10 @@ void CodeGen::genCodeForStoreBlk(GenTreeBlk* blkOp)
             emit->emitIns_I(INS_i32_const, EA_4BYTE, blkOp->Size());
             emit->emitIns_I(isCopyBlk ? INS_memory_copy : INS_memory_fill, EA_4BYTE, LINEAR_MEMORY_INDEX);
         }
+        if (blkOp->IsVolatile())
+        {
+            genWasmMemoryBarrier();
+        }
         genUpdateLife(blkOp);
         return;
     }
@@ -4207,7 +4231,7 @@ void CodeGen::genCodeForStoreBlk(GenTreeBlk* blkOp)
 
     if (blkOp->IsVolatile())
     {
-        // TODO-WASM: Memory barrier
+        genWasmMemoryBarrier();
     }
 
     ClassLayout* layout = blkOp->GetLayout();
@@ -4249,7 +4273,7 @@ void CodeGen::genCodeForStoreBlk(GenTreeBlk* blkOp)
 
     if (blkOp->IsVolatile())
     {
-        // TODO-WASM: Memory barrier
+        genWasmMemoryBarrier();
     }
 
     genUpdateLife(blkOp);
