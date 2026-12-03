@@ -203,7 +203,7 @@ function bindFn_1RA(closure: BindingClosureCS) {
 
             try {
                 // call C# side
-                invokeJSExport(methodHandle, args);
+                invokeJSExport(methodHandle, args, size);
             } catch (ex) {
                 // the throw unwinds past endMarshalTaskToJs, which would otherwise adopt it
                 releaseEagerTaskHolder(promise);
@@ -274,7 +274,7 @@ function bindFn_2RA(closure: BindingClosureCS) {
 
             try {
                 // call C# side
-                invokeJSExport(methodHandle, args);
+                invokeJSExport(methodHandle, args, size);
             } catch (ex) {
                 // the throw unwinds past endMarshalTaskToJs, which would otherwise adopt it
                 releaseEagerTaskHolder(promise);
@@ -324,7 +324,7 @@ function bindFn(closure: BindingClosureCS) {
             // call C# side
             if (isAsync) {
                 try {
-                    invokeJSExport(methodHandle, args);
+                    invokeJSExport(methodHandle, args, size);
                 } catch (ex) {
                     // the throw unwinds past endMarshalTaskToJs, which would otherwise adopt it
                     releaseEagerTaskHolder(jsResult);
@@ -334,7 +334,7 @@ function bindFn(closure: BindingClosureCS) {
                 jsResult = endMarshalTaskToJs(args, undefined, jsResult);
             } else if (isDiscardNoWait) {
                 // call C# side, fire and forget
-                invokeJSExport(methodHandle, args);
+                invokeJSExport(methodHandle, args, size);
             } else {
                 invokeJSExport(methodHandle, args);
                 if (resConverter) {

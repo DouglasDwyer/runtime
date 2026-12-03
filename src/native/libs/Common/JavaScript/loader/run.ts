@@ -15,7 +15,7 @@ import { loaderCallbacks } from "./callbacks";
 import { getAppSettingsAssets } from "../appsettings";
 import { fetchAppSettings } from "./assets";
 
-const runMainPromiseController = createPromiseCompletionSource<number>();
+let runMainPromiseController = createPromiseCompletionSource<number>();
 
 type DownloadMode = "none" | "cacheOnly" | "intoMemory";
 let downloadMode: DownloadMode = "none";
@@ -222,10 +222,12 @@ async function initializeCoreCLR(): Promise<void> {
 
 export function resolveRunMainPromise(exitCode: number): void {
     runMainPromiseController.resolve(exitCode);
+    runMainPromiseController = createPromiseCompletionSource<number>();
 }
 
 export function rejectRunMainPromise(reason: any): void {
     runMainPromiseController.reject(reason);
+    runMainPromiseController = createPromiseCompletionSource<number>();
 }
 
 export function getRunMainPromise(): Promise<number> {

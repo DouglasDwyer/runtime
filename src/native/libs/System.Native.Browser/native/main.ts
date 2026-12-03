@@ -5,14 +5,21 @@ import { _ems_ } from "../../Common/JavaScript/ems-ambient";
 
 export function SystemJS_MarkAsyncMain(): void {
     _ems_.DOTNET.isAsyncMain = true;
+    _ems_.DOTNET.asyncMainFirstExitCode = undefined;
 }
 
 export function SystemJS_ResolveMainPromise(exitCode: number): void {
     if (_ems_.DOTNET.isAsyncMain) {
-        // ignore first synchronous call and keep running the event loop
-        // until AsyncHelpers.HandleAsyncEntryPoint calls it again with the real exit code
+        // the entry point and AsyncHelpers.HandleAsyncEntryPoint each report once, with threads in either order;
+        // keep running the event loop until both have, and drop the entry point's placeholder
+        if (_ems_.DOTNET.asyncMainFirstExitCode === undefined) {
+            _ems_.DOTNET.asyncMainFirstExitCode = exitCode;
+            return;
+        }
         _ems_.DOTNET.isAsyncMain = false;
-        return;
+        if (exitCode === 0x0BADF00D) {
+            exitCode = _ems_.DOTNET.asyncMainFirstExitCode;
+        }
     }
 
     if (_ems_.dotnetLoaderExports.resolveRunMainPromise) {
