@@ -93,6 +93,16 @@ export function bindCsFunction(methodHandle: CSFnHandle, assemblyName: string, n
         }
     }
 
+    if (!isAsync && !isDiscardNoWait && (Module as any).dotnetProxyContextHandle) {
+        const synchronousBoundFn = boundFn;
+        boundFn = function (this: any, ...args: any[]) {
+            if (jsInteropState.isPendingSynchronousCall) {
+                throw new Error("Cannot call synchronous C# method from inside a synchronous call to a JS method.");
+            }
+            return synchronousBoundFn.apply(this, args);
+        };
+    }
+
     // this is just to make debugging easier.
     // It's not CSP compliant and possibly not performant, that's why it's only enabled in debug builds
     // in Release configuration, it would be a trimmed by rollup

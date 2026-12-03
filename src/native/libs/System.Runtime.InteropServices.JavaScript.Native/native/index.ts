@@ -32,6 +32,51 @@ export function SystemInteropJS_InvokeJSFunction(functionJSSHandle: JSHandle, ar
     _ems_.dotnetRuntimeExports.invokeJSFunction(functionJSSHandle, args);
 }
 
+export function SystemInteropJS_InvokeJSImportSync(signature: JSFunctionSignature, args: JSMarshalerArguments): void {
+    _ems_.dotnetRuntimeExports.invokeJSImportSync(signature, args);
+}
+
+export function SystemInteropJS_InvokeJSImportSyncSend(targetTID: VoidPtr, signature: JSFunctionSignature, args: JSMarshalerArguments): void {
+    _ems_._SystemInteropJS_InvokeJSImportSync(signature, args);
+}
+
+export function SystemInteropJS_InvokeJSImportAsyncPost(targetTID: VoidPtr, signature: JSFunctionSignature, args: JSMarshalerArguments): void {
+    _ems_._SystemInteropJS_InvokeJSImportSync(signature, args);
+}
+
+export function SystemInteropJS_InvokeJSFunctionSend(targetTID: VoidPtr, functionJSHandle: JSHandle, args: JSMarshalerArguments): void {
+    _ems_.dotnetRuntimeExports.invokeJSFunction(functionJSHandle, args);
+}
+
+export function SystemInteropJS_ResolveOrRejectPromisePost(targetTID: VoidPtr, args: JSMarshalerArguments): void {
+    _ems_.dotnetRuntimeExports.resolveOrRejectPromise(args);
+}
+
+export function SystemInteropJS_CancelPromisePost(targetTID: VoidPtr, taskHolderGCHandle: GCHandle): void {
+    _ems_.dotnetRuntimeExports.cancelPromise(taskHolderGCHandle);
+}
+
+export function SystemInteropJS_ReleaseCSOwnedObjectPost(targetTID: VoidPtr, jsHandle: JSHandle): void {
+    _ems_.dotnetRuntimeExports.releaseCSOwnedObject(jsHandle);
+}
+
+export function SystemInteropJS_InstallWebWorkerInterop(proxyContextGCHandle: GCHandle, beforeSyncJSImport: VoidPtr, afterSyncJSImport: VoidPtr, pumpHandler: VoidPtr): void {
+    _ems_.DOTNET_INTEROP.pumpHandler = <any>pumpHandler;
+}
+
+export function SystemInteropJS_UninstallWebWorkerInterop(): void {
+    _ems_.DOTNET_INTEROP.pumpHandler = undefined;
+}
+
+export function SystemInteropJS_ScheduleSynchronizationContext(targetTID: VoidPtr): void {
+    globalThis.setTimeout(() => {
+        const pump = _ems_.DOTNET_INTEROP.pumpHandler;
+        if (pump) {
+            (_ems_.wasmTable.get(pump) as any)();
+        }
+    }, 0);
+}
+
 export const gitHash = GitHash;
 export function dotnetInitializeModule(internals: InternalExchange): void {
     if (!Array.isArray(internals)) throw new Error("Expected internals to be an array");

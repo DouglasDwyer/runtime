@@ -108,6 +108,7 @@ export function dotnetUpdateInternalsSubscriber() {
             invokeJSFunction: table[5],
             forceDisposeProxies: table[6],
             abortInteropTimers: table[7],
+            invokeJSImportSync: table[8],
         };
         Object.assign(runtime, runtimerLocal);
     }
