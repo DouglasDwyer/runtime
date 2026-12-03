@@ -3,7 +3,7 @@
 
 import type { JsModuleExports, EmscriptenModuleInternal, JsAsset, PromiseCompletionSource } from "./types";
 
-import { dotnetAssert, dotnetInternals, dotnetBrowserHostExports, Module } from "./cross-module";
+import { dotnetAssert, dotnetInternals, dotnetBrowserHostExports, dotnetNativeBrowserExports, Module } from "./cross-module";
 import { exit, runtimeState } from "./exit";
 import { createPromiseCompletionSource } from "./promise-completion-source";
 import { getIcuResourceName } from "./icu";
@@ -23,6 +23,10 @@ let downloadDeferred: PromiseCompletionSource<void> | undefined;
 let downloadedIntoMemory = false;
 let configInitialized = false;
 let modulesAfterConfigLoadedCache: [JsAsset, Promise<any>][] = [];
+
+function isThreaded(): boolean {
+    return typeof SharedArrayBuffer !== "undefined" && dotnetNativeBrowserExports.getWasmMemory().buffer instanceof SharedArrayBuffer;
+}
 
 // many things happen in parallel here, but order matters for performance!
 // ideally we want to utilize network and CPU at the same time
@@ -150,6 +154,7 @@ export async function createRuntime(downloadOnly: boolean, httpCacheOnly: boolea
         }
 
         const nativeModule = await nativeModulePromise;
+        (Module as any).dotnetNativeModuleUrl = resources.jsModuleNative[0].resolvedUrl;
         const modulePromise = nativeModule.dotnetInitializeModule<EmscriptenModuleInternal>(dotnetInternals);
         nativeModulePromiseController.propagateFrom(modulePromise);
 
@@ -166,6 +171,9 @@ export async function createRuntime(downloadOnly: boolean, httpCacheOnly: boolea
 
         if (!downloadOnly) {
             Module.runtimeKeepalivePush();
+            if (isThreaded()) {
+                await assembliesPromise;
+            }
             await initializeCoreCLR();
         }
 
@@ -203,7 +211,7 @@ export function abortStartup(reason: any): void {
 
 async function initializeCoreCLR(): Promise<void> {
     dotnetAssert.check(!runtimeState.dotnetReady, "CoreCLR should be initialized just once");
-    const res = dotnetBrowserHostExports.initializeCoreCLR();
+    const res = await dotnetBrowserHostExports.initializeCoreCLR();
     if (res != 0) {
         const reason = new Error("Failed to initialize CoreCLR");
         runMainPromiseController.reject(reason);
