@@ -4,7 +4,7 @@
 import type { JSMarshalerArguments, GCHandle, MarshalerToCs, MarshalerToJs, CSFnHandle } from "./types";
 
 import { dotnetAssert, dotnetBrowserUtilsExports, dotnetInteropJSExports, Module } from "./cross-module";
-import { allocStackFrame, getArg, isArgsException, setArgType, setGcHandle } from "./marshal";
+import { allocStackFrame, getArg, isArgsException, jsInteropState, setArgType, setGcHandle } from "./marshal";
 import { marshalExceptionToCs, marshalStringToCs } from "./marshal-to-cs";
 import { beginMarshalTaskToJs, endMarshalTaskToJs, marshalExceptionToJs, marshalInt32ToJs, marshalStringToJs, releaseEagerTaskHolder } from "./marshal-to-js";
 import { assertJsInterop, assertRuntimeRunning, isRuntimeRunning } from "./utils";
@@ -62,6 +62,9 @@ export function releaseJsOwnedObjectByGcHandle(gcHandle: GCHandle) {
 
 export function callDelegate(callbackGcHandle: GCHandle, arg1Js: any, arg2Js: any, arg3Js: any, resConverter?: MarshalerToJs, arg1Converter?: MarshalerToCs, arg2Converter?: MarshalerToCs, arg3Converter?: MarshalerToCs) {
     assertRuntimeRunning();
+    if (jsInteropState.isPendingSynchronousCall) {
+        throw new Error("Cannot call synchronous C# method from inside a synchronous call to a JS method.");
+    }
 
     const sp = Module.stackSave();
     try {
@@ -110,7 +113,11 @@ export function callDelegate(callbackGcHandle: GCHandle, arg1Js: any, arg2Js: an
     }
 }
 
-export function completeTask(holderGcHandle: GCHandle, error?: any, data?: any, resConverter?: MarshalerToCs) {
+export function completeTask(holderGcHandle: GCHandle, error?: any, data?: any, resConverter?: MarshalerToCs, deferred = false) {
+    if (!deferred && (Module as any).dotnetProxyContextHandle) {
+        globalThis.setTimeout(() => completeTask(holderGcHandle, error, data, resConverter, true), 0);
+        return;
+    }
     assertRuntimeRunning();
     const sp = Module.stackSave();
     try {

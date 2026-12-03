@@ -308,6 +308,10 @@ function tryMarshalSyncTaskToJs(arg: JSMarshalerArgument, type: MarshalerType, r
 
 function createTaskHolder(resConverter?: MarshalerToJs) {
     const pcs = dotnetLoaderExports.createPromiseCompletionSource<any>();
+    if ((Module as any).dotnetProxyContextHandle) {
+        const timer = globalThis.setInterval(() => { }, 1000);
+        pcs.promise.then(() => globalThis.clearInterval(timer), () => globalThis.clearInterval(timer));
+    }
     const holder = new TaskHolder(pcs.promise, (type, jsHandle, argInner) => {
         if (type === MarshalerType.TaskRejected) {
             const reason = marshalExceptionToJs(argInner);
